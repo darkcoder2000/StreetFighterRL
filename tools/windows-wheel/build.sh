@@ -33,7 +33,10 @@ if [[ "${CLEAN:-0}" == "1" ]]; then
   rm -rf "$SRC"
 fi
 if [[ ! -d "$SRC/.git" ]]; then
-  git clone --depth 1 --branch "$TAG" https://github.com/Farama-Foundation/stable-retro.git "$SRC"
+  # Keep upstream's exact line endings so the patch applies regardless of the
+  # user's core.autocrlf setting.
+  git clone -c core.autocrlf=false --depth 1 --branch "$TAG" \
+    https://github.com/Farama-Foundation/stable-retro.git "$SRC"
 fi
 if git -C "$SRC" apply --check "$PATCH" 2>/dev/null; then
   git -C "$SRC" apply "$PATCH"

@@ -1,0 +1,2 @@
+# Patches must keep their exact bytes (upstream files use CRLF).
+*.patch -text
