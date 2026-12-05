@@ -1,0 +1,155 @@
+"""Train a PPO agent on Street Fighter II' SCE (Genesis).
+
+Examples
+--------
+Quick sanity run (CPU, few minutes):
+    python train.py --n-envs 4 --total-steps 200_000 --run-name smoke
+
+Serious run on a GPU box (8+ CPU cores recommended, the emulator is CPU-bound):
+    python train.py --n-envs 16 --total-steps 20_000_000 --run-name ryu_v1
+
+Train on every harvested opponent and continue from a previous model:
+    python train.py --states states/ --resume runs/ryu_v1/best_model.zip \
+        --total-steps 20_000_000 --run-name ryu_v2
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from collections import defaultdict, deque
+
+import numpy as np
+from stable_baselines3 import PPO
+from stable_baselines3.common.callbacks import BaseCallback, CheckpointCallback, CallbackList
+from stable_baselines3.common.vec_env import SubprocVecEnv, DummyVecEnv, VecFrameStack, VecMonitor
+
+from sf2rl.env import make_env, find_states
+
+
+def linear(start: float, end: float):
+    """SB3 schedule: progress_remaining goes 1 -> 0."""
+    return lambda p: end + p * (start - end)
+
+
+class WinRateCallback(BaseCallback):
+    """Logs round win-rate (overall and per start state) and keeps the best model."""
+
+    def __init__(self, save_dir: str, window: int = 200, min_rounds: int = 100, verbose: int = 1):
+        super().__init__(verbose)
+        self.save_dir = save_dir
+        self.window = window
+        self.min_rounds = min_rounds
+        self.results = deque(maxlen=window)
+        self.per_state = defaultdict(lambda: deque(maxlen=100))
+        self.best = -1.0
+        self.rounds_seen = 0
+        self.last_print = 0
+
+    def _on_step(self) -> bool:
+        for done, info in zip(self.locals["dones"], self.locals["infos"]):
+            res = info.get("round_result")
+            if res is None:
+                continue
+            win = 1.0 if res == "win" else 0.0
+            self.results.append(win)
+            self.per_state[info.get("state", "?")].append(win)
+            self.rounds_seen += 1
+
+        if self.rounds_seen >= self.min_rounds and len(self.results) == self.window:
+            wr = float(np.mean(self.results))
+            self.logger.record("sf2/round_win_rate", wr)
+            for s, d in self.per_state.items():
+                self.logger.record(f"sf2_state/{s.replace('.state', '')}", float(np.mean(d)))
+            if wr > self.best:
+                self.best = wr
+                self.model.save(os.path.join(self.save_dir, "best_model"))
+                if self.verbose:
+                    print(f"[{self.num_timesteps:>10,} steps] new best round win-rate {wr:.1%} -> saved best_model.zip")
+        if self.verbose and self.num_timesteps - self.last_print >= 100_000 and self.results:
+            self.last_print = self.num_timesteps
+            print(f"[{self.num_timesteps:>10,} steps] rounds={self.rounds_seen} "
+                  f"win-rate(last {len(self.results)})={np.mean(self.results):.1%}")
+        return True
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--states", nargs="*", default=None,
+                    help=".state files or folders; default = bundled Level1 Ryu vs Guile")
+    ap.add_argument("--episode", default="round", choices=["round", "match", "game"])
+    ap.add_argument("--n-envs", type=int, default=16)
+    ap.add_argument("--total-steps", type=int, default=10_000_000)
+    ap.add_argument("--run-name", default="ppo_sf2")
+    ap.add_argument("--runs-dir", default="runs")
+    ap.add_argument("--resume", default=None, help="path to a .zip model to continue from")
+    ap.add_argument("--device", default="auto")
+    ap.add_argument("--seed", type=int, default=0)
+    # PPO hyper-parameters (defaults work well for this game; see README)
+    ap.add_argument("--lr", type=float, default=2.5e-4)
+    ap.add_argument("--lr-end", type=float, default=2.5e-6)
+    ap.add_argument("--clip", type=float, default=0.15)
+    ap.add_argument("--clip-end", type=float, default=0.025)
+    ap.add_argument("--n-steps", type=int, default=512)
+    ap.add_argument("--batch-size", type=int, default=1024)
+    ap.add_argument("--n-epochs", type=int, default=4)
+    ap.add_argument("--gamma", type=float, default=0.95)
+    ap.add_argument("--gae-lambda", type=float, default=0.95)
+    ap.add_argument("--ent-coef", type=float, default=0.01)
+    # env options
+    ap.add_argument("--frame-skip", type=int, default=4)
+    ap.add_argument("--frame-stack", type=int, default=4)
+    ap.add_argument("--no-specials", action="store_true")
+    ap.add_argument("--checkpoint-every", type=int, default=1_000_000)
+    args = ap.parse_args()
+
+    run_dir = os.path.join(args.runs_dir, args.run_name)
+    os.makedirs(run_dir, exist_ok=True)
+    states = find_states(args.states)
+    print(f"Training on {len(states)} start state(s):")
+    for s in states:
+        print("   ", s)
+    with open(os.path.join(run_dir, "config.json"), "w") as f:
+        json.dump({**vars(args), "states": states}, f, indent=2)
+
+    env_kwargs = dict(states=states, episode=args.episode, frame_skip=args.frame_skip,
+                      use_specials=not args.no_specials)
+    fns = [make_env(i, args.seed, **env_kwargs) for i in range(args.n_envs)]
+    venv = SubprocVecEnv(fns) if args.n_envs > 1 else DummyVecEnv(fns)
+    venv = VecMonitor(venv)
+    venv = VecFrameStack(venv, args.frame_stack, channels_order="last")
+
+    if args.resume:
+        print("Resuming from", args.resume)
+        model = PPO.load(args.resume, env=venv, device=args.device,
+                         custom_objects={"learning_rate": linear(args.lr, args.lr_end),
+                                         "clip_range": linear(args.clip, args.clip_end)})
+        model.tensorboard_log = os.path.join(run_dir, "tb")
+    else:
+        model = PPO(
+            "CnnPolicy", venv,
+            learning_rate=linear(args.lr, args.lr_end),
+            clip_range=linear(args.clip, args.clip_end),
+            n_steps=args.n_steps, batch_size=args.batch_size, n_epochs=args.n_epochs,
+            gamma=args.gamma, gae_lambda=args.gae_lambda, ent_coef=args.ent_coef,
+            vf_coef=0.5, max_grad_norm=0.5,
+            tensorboard_log=os.path.join(run_dir, "tb"),
+            device=args.device, seed=args.seed, verbose=0,
+        )
+
+    callbacks = CallbackList([
+        WinRateCallback(run_dir),
+        CheckpointCallback(max(args.checkpoint_every // args.n_envs, 1), os.path.join(run_dir, "checkpoints"),
+                           name_prefix="ppo_sf2"),
+    ])
+    try:
+        model.learn(total_timesteps=args.total_steps, callback=callbacks,
+                    reset_num_timesteps=True, progress_bar=False)
+    finally:
+        model.save(os.path.join(run_dir, "final_model"))
+        venv.close()
+        print("Saved", os.path.join(run_dir, "final_model.zip"))
+
+
+if __name__ == "__main__":
+    main()

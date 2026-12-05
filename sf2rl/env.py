@@ -1,0 +1,232 @@
+"""Gymnasium environment for Street Fighter II' SCE (Genesis) on stable-retro.
+
+What is different from the original tutorial environment, and why:
+
+1. **No uint8 frame-delta.** ``obs - previous_frame`` on uint8 arrays wraps
+   around (10 - 20 = 246), so the network was mostly looking at noise.
+   We feed the real frames and let ``VecFrameStack`` give it motion.
+2. **Frame skip.** The agent decides every 4 frames (15 decisions / second)
+   instead of every frame. Credit assignment becomes ~4x easier and training
+   ~4x cheaper. The observation is the max of the last two frames so sprites
+   that flicker are not lost.
+3. **Reward = damage dealt - damage taken (+ round win / loss bonus).**
+   The old reward was the change in game score, which only rewards landing
+   hits and never punishes getting hit, so the agent learned to mash.
+4. **Episodes end when a round ends** (default for training). The old setup
+   played the whole game including continue screens and cut-scenes, which
+   gives very long, noisy episodes.
+5. **Meaningful discrete actions** (see ``actions.py``); START can no longer
+   pause the game.
+6. **Several start states** can be sampled every reset (different opponents),
+   plus a few random no-op frames so the agent doesn't memorise one sequence.
+"""
+from __future__ import annotations
+
+import gzip
+import os
+import random
+from typing import Sequence
+
+import cv2
+import gymnasium as gym
+import numpy as np
+
+try:
+    import stable_retro as retro
+except ImportError:  # older installs
+    import retro  # type: ignore
+
+from .actions import build_action_table
+
+GAME = "StreetFighterIISpecialChampionEdition-Genesis-v0"
+MAX_HEALTH = 176
+
+
+def default_state_path() -> str:
+    return retro.data.get_file_path(GAME, "Champion.Level1.RyuVsGuile.state")
+
+
+def find_states(paths: Sequence[str] | None) -> list[str]:
+    """Expand a list of files/directories into a sorted list of .state files."""
+    if not paths:
+        return [default_state_path()]
+    out = []
+    for p in paths:
+        if os.path.isdir(p):
+            out += [os.path.join(p, f) for f in os.listdir(p) if f.endswith(".state")]
+        else:
+            out.append(p)
+    if not out:
+        raise FileNotFoundError(f"No .state files found in {paths}")
+    return sorted(out)
+
+
+class SF2Env(gym.Env):
+    metadata = {"render_modes": ["rgb_array"]}
+
+    def __init__(
+        self,
+        states: Sequence[str] | None = None,
+        episode: str = "round",          # "round" | "match" | "game"
+        frame_skip: int = 4,
+        obs_size: tuple[int, int] = (100, 128),  # (height, width) = half res
+        grayscale: bool = True,
+        use_specials: bool = True,
+        random_noops: int = 30,
+        win_bonus: float = 1.0,
+        damage_taken_weight: float = 1.0,
+        max_episode_steps: int | None = None,
+        seed: int | None = None,
+    ):
+        super().__init__()
+        assert episode in ("round", "match", "game")
+        self.state_files = find_states(states)
+        self._state_cache: dict[str, bytes] = {}
+        self.episode = episode
+        self.frame_skip = frame_skip
+        self.obs_h, self.obs_w = obs_size
+        self.grayscale = grayscale
+        self.random_noops = random_noops
+        self.win_bonus = win_bonus
+        self.damage_taken_weight = damage_taken_weight
+        if max_episode_steps is None:
+            max_episode_steps = {"round": 3000, "match": 9000, "game": 200_000}[episode]
+        self.max_episode_steps = max_episode_steps
+        self.rng = random.Random(seed)
+
+        self.action_names, self.macros = build_action_table(use_specials)
+        self.action_space = gym.spaces.Discrete(len(self.macros))
+        ch = 1 if grayscale else 3
+        self.observation_space = gym.spaces.Box(0, 255, (self.obs_h, self.obs_w, ch), np.uint8)
+
+        self.raw = retro.make(
+            GAME,
+            use_restricted_actions=retro.Actions.ALL,
+            render_mode="rgb_array",
+        )
+        self.last_rgb = None  # full-resolution frame, for videos
+
+    # ------------------------------------------------------------------ utils
+    def _load_state(self, path: str) -> bytes:
+        if path not in self._state_cache:
+            with gzip.open(path, "rb") as f:
+                self._state_cache[path] = f.read()
+        return self._state_cache[path]
+
+    def save_state(self, path: str) -> None:
+        with gzip.open(path, "wb") as f:
+            f.write(self.raw.em.get_state())
+
+    def _ram(self) -> dict:
+        return self.raw.data.lookup_all()
+
+    def _preprocess(self, frame: np.ndarray) -> np.ndarray:
+        if self.grayscale:
+            img = cv2.cvtColor(frame, cv2.COLOR_RGB2GRAY)
+            img = cv2.resize(img, (self.obs_w, self.obs_h), interpolation=cv2.INTER_AREA)
+            return img[:, :, None]
+        return cv2.resize(frame, (self.obs_w, self.obs_h), interpolation=cv2.INTER_AREA)
+
+    # -------------------------------------------------------------- gym api
+    def reset(self, seed=None, options=None):
+        if seed is not None:
+            self.rng.seed(seed)
+        options = options or {}
+        self.state_name = options.get("state") or self.rng.choice(self.state_files)
+        self.raw.initial_state = self._load_state(self.state_name)
+        frame, _ = self.raw.reset()
+        noop = np.zeros(12, np.int8)
+        for _ in range(self.rng.randint(0, self.random_noops)):
+            frame, *_ = self.raw.step(noop)
+        self.last_rgb = frame
+        self.prev = self._ram()
+        self.steps = 0
+        self.rounds_won = 0
+        self.rounds_lost = 0
+        self.matches_won = 0    # stages cleared (game mode)
+        self.damage_dealt = 0
+        self.damage_taken = 0
+        return self._preprocess(frame), self._info()
+
+    def _info(self, round_result=None):
+        return {
+            "round_result": round_result,
+            "rounds_won": self.rounds_won,
+            "rounds_lost": self.rounds_lost,
+            "stages_cleared": self.matches_won,
+            "damage_dealt": self.damage_dealt,
+            "damage_taken": self.damage_taken,
+            "state": os.path.basename(self.state_name),
+        }
+
+    def _frames_for(self, action: int):
+        for buttons, n in self.macros[int(action)]:
+            for _ in range(n or self.frame_skip):
+                yield buttons
+
+    def step(self, action):
+        reward = 0.0
+        terminated = False
+        round_result = None
+        frames = []
+        for buttons in self._frames_for(action):
+            frame, _, game_over, _, ram = self.raw.step(buttons)
+            frames.append(frame)
+            p = self.prev
+
+            # --- damage (ignore health refills between rounds) -----------
+            dealt = taken = 0
+            if p["enemy_health"] > 0 and ram["enemy_health"] < p["enemy_health"]:
+                dealt = p["enemy_health"] - max(ram["enemy_health"], 0)
+            if p["health"] > 0 and ram["health"] < p["health"]:
+                taken = p["health"] - max(ram["health"], 0)
+            self.damage_dealt += dealt
+            self.damage_taken += taken
+            reward += (dealt - self.damage_taken_weight * taken) / MAX_HEALTH
+
+            # --- round / match bookkeeping ------------------------------
+            won = ram["matches_won"] > p["matches_won"]
+            lost = ram["enemy_matches_won"] > p["enemy_matches_won"]
+            if won and not lost:
+                round_result = "win"
+                self.rounds_won += 1
+                reward += self.win_bonus
+                if ram["matches_won"] >= 2:
+                    self.matches_won += 1
+            elif lost and not won:
+                round_result = "loss"
+                self.rounds_lost += 1
+                reward -= self.win_bonus
+            elif won and lost:
+                round_result = "draw"
+
+            self.prev = ram
+            if round_result is not None:
+                if self.episode == "round":
+                    terminated = True
+                elif self.episode == "match" and (ram["matches_won"] >= 2 or ram["enemy_matches_won"] >= 2):
+                    terminated = True
+            if self.episode == "game" and (game_over or ram["enemy_matches_won"] >= 2):
+                terminated = True  # in game mode a lost match = game over
+            if terminated:
+                break
+
+        self.steps += 1
+        truncated = (not terminated) and self.steps >= self.max_episode_steps
+        frame = np.maximum(frames[-1], frames[-2]) if len(frames) > 1 else frames[-1]
+        self.last_rgb = frames[-1]
+        return self._preprocess(frame), float(reward), terminated, truncated, self._info(round_result)
+
+    def render(self):
+        return self.last_rgb
+
+    def close(self):
+        self.raw.close()
+
+
+def make_env(rank: int = 0, seed: int = 0, **kwargs):
+    """Factory for SubprocVecEnv / DummyVecEnv."""
+    def _init():
+        env = SF2Env(seed=seed + rank, **kwargs)
+        return env
+    return _init

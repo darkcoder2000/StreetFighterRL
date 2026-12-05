@@ -1,0 +1,23 @@
+[project]
+name = "streetfighter-rl"
+version = "0.1.0"
+description = "PPO agent that learns to play Street Fighter II' Special Champion Edition (Genesis) via stable-retro"
+readme = "README.md"
+requires-python = ">=3.11,<3.15"
+dependencies = [
+    "stable-retro>=1.0.2",
+    "gymnasium>=1.0",
+    "stable-baselines3>=2.3",
+    "torch>=2.2",
+    "opencv-python>=4.8",
+    "tensorboard",
+]
+
+[tool.uv]
+# Scripts are run directly (uv run train.py); sf2rl is imported from the project root.
+package = false
+# stable-retro only ships wheels for Linux and macOS (use WSL2 on Windows).
+environments = [
+    "sys_platform == 'linux'",
+    "sys_platform == 'darwin'",
+]

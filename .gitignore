@@ -186,3 +186,10 @@ __pycache__/
 # pycharm
 /.idea/
 
+
+# new pipeline outputs
+runs/
+*.mp4
+
+# uv virtual environment
+.venv/
