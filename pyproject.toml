@@ -16,8 +16,15 @@ dependencies = [
 [tool.uv]
 # Scripts are run directly (uv run train.py); sf2rl is imported from the project root.
 package = false
-# stable-retro only ships wheels for Linux and macOS (use WSL2 on Windows).
 environments = [
     "sys_platform == 'linux'",
     "sys_platform == 'darwin'",
+    "sys_platform == 'win32'",
+]
+
+[tool.uv.sources]
+# PyPI has no Windows wheel for stable-retro. On Windows we use our own build
+# (all cores, CPython 3.12), see tools/windows-wheel/.
+stable-retro = [
+    { url = "https://github.com/darkcoder2000/StreetFighterRL/releases/download/stable-retro-1.0.2-win/stable_retro-1.0.2-cp312-cp312-win_amd64.whl", marker = "sys_platform == 'win32'" },
 ]

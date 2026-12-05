@@ -44,7 +44,11 @@ def main():
     env = SF2Env(states=states, episode=args.episode, use_specials=not args.no_specials, seed=args.seed)
     raw_env = env
     venv = VecFrameStack(DummyVecEnv([lambda: env]), args.frame_stack, channels_order="last")
-    model = None if args.model == "random" else PPO.load(args.model, device="cpu")
+    # The schedules are cloudpickled lambdas (Python bytecode). They are not needed for
+    # inference, and unpickling them under a different Python version can crash,
+    # so replace them.
+    custom_objects = {"learning_rate": 0.0, "lr_schedule": lambda _: 0.0, "clip_range": lambda _: 0.0}
+    model = None if args.model == "random" else PPO.load(args.model, device="cpu", custom_objects=custom_objects)
 
     writer = None
     if args.video:

@@ -17,16 +17,36 @@ A PPO agent (Stable-Baselines3) that learns to play **Street Fighter II' Special
 
 ## Setup
 
-stable-retro ships wheels for **Linux and macOS only**. On Windows, use **WSL2** (Ubuntu). CUDA works inside WSL2 with a current NVIDIA driver.
+Works on **Linux, macOS and Windows** (natively, no WSL needed).
 
 ```bash
 # install uv: https://docs.astral.sh/uv/getting-started/installation/
 uv sync                                  # creates .venv from uv.lock (Python 3.12, see .python-version)
 
-# import your ROM (the .md file is the Genesis ROM)
-mkdir -p /tmp/rom && cp "roms/Street Fighter II' - Special Champion Edition (USA).md" /tmp/rom/sf2.md
-uv run python -m stable_retro.import /tmp/rom
+# import your ROM (scans the folder, including zip files)
+uv run python -m stable_retro.import roms
 ```
+
+On Windows, PyPI's `torch` is the CPU-only build, so training runs on the CPU there.
+
+### Windows: stable-retro wheel
+
+stable-retro publishes wheels only for Linux and macOS. On Windows, `uv sync` installs our own build of stable-retro 1.0.2 instead: all emulator cores and all game data, for CPython 3.12. It is attached to a GitHub release of this repo and wired up in `pyproject.toml` (`[tool.uv.sources]`). For SF2 it is bit-identical to the official Linux wheel: same rewards, RAM and frames for the same inputs.
+
+To rebuild it (for example for another Python version), install [MSYS2](https://www.msys2.org/) and run:
+
+```powershell
+C:\msys64\usr\bin\bash.exe -lc "pacman -S --needed --noconfirm make git patch mingw-w64-ucrt-x86_64-{gcc,cmake,zlib,pkgconf,binutils}"
+$env:MSYSTEM = "UCRT64"; $env:MSYS2_PATH_TYPE = "inherit"; $env:CHERE_INVOKING = "1"
+C:\msys64\usr\bin\bash.exe -lc "PYVER=3.12 tools/windows-wheel/build.sh"   # -> dist/stable_retro-1.0.2-cp312-cp312-win_amd64.whl
+```
+
+The script clones upstream at `v1.0.2` into `build/` and applies `tools/windows-wheel/stable-retro-1.0.2-windows.patch`. It builds with MinGW-GCC, links the MinGW runtime statically, and checks the result with `check_wheel.py`. The patch contains these fixes:
+- CMake picked FBNeo's standalone `makefile` on the case-insensitive filesystem.
+- A name clash with `<io.h>` in FBNeo.
+- A missing `<cstdint>`.
+- gambatte overwrote `LDFLAGS`.
+- The libretro `mmap()` shim aborted under UCRT for anonymous mappings (crashed PicoDrive/32X).
 
 ## Train
 
@@ -80,4 +100,5 @@ evaluate.py         win-rate per opponent, full-ladder runs, video / live view
 harvest_states.py   collect save states of new opponents for the curriculum
 states/             start states (stage01 = bundled Level 1 Guile)
 models/demo_400k_steps.zip   short CPU demo run (42% round win-rate); resume from it with --resume
+tools/windows-wheel/         build script + patch for the native Windows stable-retro wheel
 ```

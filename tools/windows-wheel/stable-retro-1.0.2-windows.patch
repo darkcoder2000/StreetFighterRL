@@ -1,0 +1,280 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 991c62d8..caf7ce9d 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -148,6 +148,11 @@ endif()
+ 
+ if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
+   set(STATIC_LDFLAGS "-static-libstdc++ -Wl,--exclude-libs,ALL")
++  if(WIN32)
++    # MinGW: link libgcc, libstdc++ and winpthread statically so the .pyd and
++    # the core DLLs do not depend on MinGW runtime DLLs.
++    set(STATIC_LDFLAGS "-static -static-libgcc ${STATIC_LDFLAGS}")
++  endif()
+ endif()
+ 
+ set(PYLIB_DIRECTORY
+@@ -198,15 +203,18 @@ function(add_core platform core_name)
+ 
+   if(EXISTS "${CMAKE_SOURCE_DIR}/cores/${platform}/Makefile.libretro")
+     set(makefile Makefile.libretro)
++  elseif(EXISTS
++         "${CMAKE_SOURCE_DIR}/cores/${platform}/src/burner/libretro/Makefile")
++    # Checked before the top-level Makefile: FBNeo ships a lowercase
++    # standalone "makefile" that matches "Makefile" on case-insensitive
++    # filesystems (Windows).
++    set(makefile Makefile)
++    set(subdir src/burner/libretro)
+   elseif(EXISTS "${CMAKE_SOURCE_DIR}/cores/${platform}/Makefile")
+     set(makefile Makefile)
+   elseif(EXISTS "${CMAKE_SOURCE_DIR}/cores/${platform}/libretro/Makefile")
+     set(makefile Makefile)
+     set(subdir libretro)
+-  elseif(EXISTS
+-         "${CMAKE_SOURCE_DIR}/cores/${platform}/src/burner/libretro/Makefile")
+-    set(makefile Makefile)
+-    set(subdir src/burner/libretro)
+   else()
+     message(FATAL_ERROR "Could not find Makefile for ${platform}.")
+   endif()
+diff --git a/cores/32x/platform/libretro/libretro-common/memmap/memmap.c b/cores/32x/platform/libretro/libretro-common/memmap/memmap.c
+index e84e0875..6e0de793 100644
+--- a/cores/32x/platform/libretro/libretro-common/memmap/memmap.c
++++ b/cores/32x/platform/libretro/libretro-common/memmap/memmap.c
+@@ -53,13 +53,16 @@ void* mmap(void *addr, size_t len, int prot, int flags,
+ {
+    void     *map = (void*)NULL;
+    HANDLE handle = INVALID_HANDLE_VALUE;
++   /* Anonymous mappings pass fildes = -1. UCRT's _get_osfhandle(-1) triggers
++    * the invalid-parameter handler (process abort) instead of returning
++    * INVALID_HANDLE_VALUE like msvcrt did, so handle it here. */
++   HANDLE fh = fildes < 0 ? INVALID_HANDLE_VALUE : (HANDLE)_get_osfhandle(fildes);
+ 
+    switch (prot)
+    {
+       case PROT_READ:
+       default:
+-         handle = CreateFileMapping((HANDLE)
+-               _get_osfhandle(fildes), 0, PAGE_READONLY, 0,
++         handle = CreateFileMapping(fh, 0, PAGE_READONLY, 0,
+                len, 0);
+          if (!handle)
+             break;
+@@ -67,8 +70,7 @@ void* mmap(void *addr, size_t len, int prot, int flags,
+          CloseHandle(handle);
+          break;
+       case PROT_WRITE:
+-         handle = CreateFileMapping((HANDLE)
+-               _get_osfhandle(fildes),0,PAGE_READWRITE,0,
++         handle = CreateFileMapping(fh,0,PAGE_READWRITE,0,
+                len, 0);
+          if (!handle)
+             break;
+@@ -76,8 +78,7 @@ void* mmap(void *addr, size_t len, int prot, int flags,
+          CloseHandle(handle);
+          break;
+       case PROT_READWRITE:
+-         handle = CreateFileMapping((HANDLE)
+-               _get_osfhandle(fildes),0,PAGE_READWRITE,0,
++         handle = CreateFileMapping(fh,0,PAGE_READWRITE,0,
+                len, 0);
+          if (!handle)
+             break;
+diff --git a/cores/ds/src/libretro/libretro-common/memmap/memmap.c b/cores/ds/src/libretro/libretro-common/memmap/memmap.c
+index 26d9ce03..8f632a33 100644
+--- a/cores/ds/src/libretro/libretro-common/memmap/memmap.c
++++ b/cores/ds/src/libretro/libretro-common/memmap/memmap.c
+@@ -53,13 +53,16 @@ void* mmap(void *addr, size_t len, int prot, int flags,
+ {
+    void     *map = (void*)NULL;
+    HANDLE handle = INVALID_HANDLE_VALUE;
++   /* Anonymous mappings pass fildes = -1. UCRT's _get_osfhandle(-1) triggers
++    * the invalid-parameter handler (process abort) instead of returning
++    * INVALID_HANDLE_VALUE like msvcrt did, so handle it here. */
++   HANDLE fh = fildes < 0 ? INVALID_HANDLE_VALUE : (HANDLE)_get_osfhandle(fildes);
+ 
+    switch (prot)
+    {
+       case PROT_READ:
+       default:
+-         handle = CreateFileMapping((HANDLE)
+-               _get_osfhandle(fildes), 0, PAGE_READONLY, 0,
++         handle = CreateFileMapping(fh, 0, PAGE_READONLY, 0,
+                len, 0);
+          if (!handle)
+             break;
+@@ -67,8 +70,7 @@ void* mmap(void *addr, size_t len, int prot, int flags,
+          CloseHandle(handle);
+          break;
+       case PROT_WRITE:
+-         handle = CreateFileMapping((HANDLE)
+-               _get_osfhandle(fildes),0,PAGE_READWRITE,0,
++         handle = CreateFileMapping(fh,0,PAGE_READWRITE,0,
+                len, 0);
+          if (!handle)
+             break;
+@@ -76,8 +78,7 @@ void* mmap(void *addr, size_t len, int prot, int flags,
+          CloseHandle(handle);
+          break;
+       case PROT_READWRITE:
+-         handle = CreateFileMapping((HANDLE)
+-               _get_osfhandle(fildes),0,PAGE_READWRITE,0,
++         handle = CreateFileMapping(fh,0,PAGE_READWRITE,0,
+                len, 0);
+          if (!handle)
+             break;
+diff --git a/cores/fbneo/src/burner/libretro/libretro-common/memmap/memmap.c b/cores/fbneo/src/burner/libretro/libretro-common/memmap/memmap.c
+index 5062abaa..53512467 100644
+--- a/cores/fbneo/src/burner/libretro/libretro-common/memmap/memmap.c
++++ b/cores/fbneo/src/burner/libretro/libretro-common/memmap/memmap.c
+@@ -54,13 +54,16 @@ void* mmap(void *addr, size_t len, int prot, int flags,
+ {
+    void     *map = (void*)NULL;
+    HANDLE handle = INVALID_HANDLE_VALUE;
++   /* Anonymous mappings pass fildes = -1. UCRT's _get_osfhandle(-1) triggers
++    * the invalid-parameter handler (process abort) instead of returning
++    * INVALID_HANDLE_VALUE like msvcrt did, so handle it here. */
++   HANDLE fh = fildes < 0 ? INVALID_HANDLE_VALUE : (HANDLE)_get_osfhandle(fildes);
+ 
+    switch (prot)
+    {
+       case PROT_READ:
+       default:
+-         handle = CreateFileMapping((HANDLE)
+-               _get_osfhandle(fildes), 0, PAGE_READONLY, 0,
++         handle = CreateFileMapping(fh, 0, PAGE_READONLY, 0,
+                len, 0);
+          if (!handle)
+             break;
+@@ -68,8 +71,7 @@ void* mmap(void *addr, size_t len, int prot, int flags,
+          CloseHandle(handle);
+          break;
+       case PROT_WRITE:
+-         handle = CreateFileMapping((HANDLE)
+-               _get_osfhandle(fildes),0,PAGE_READWRITE,0,
++         handle = CreateFileMapping(fh,0,PAGE_READWRITE,0,
+                len, 0);
+          if (!handle)
+             break;
+@@ -77,8 +79,7 @@ void* mmap(void *addr, size_t len, int prot, int flags,
+          CloseHandle(handle);
+          break;
+       case PROT_READWRITE:
+-         handle = CreateFileMapping((HANDLE)
+-               _get_osfhandle(fildes),0,PAGE_READWRITE,0,
++         handle = CreateFileMapping(fh,0,PAGE_READWRITE,0,
+                len, 0);
+          if (!handle)
+             break;
+diff --git a/cores/fbneo/src/cpu/tlcs90_intf.cpp b/cores/fbneo/src/cpu/tlcs90_intf.cpp
+index afb8b78d..4f7b0538 100644
+--- a/cores/fbneo/src/cpu/tlcs90_intf.cpp
++++ b/cores/fbneo/src/cpu/tlcs90_intf.cpp
+@@ -1,6 +1,11 @@
+ #include "burnint.h"
+ #include "tlcs90_intf.h"
+ 
++// MinGW's <io.h> declares POSIX read()/write(); rename the file-local
++// handler pointers so they don't clash.
++#define read tlcs90_read
++#define write tlcs90_write
++
+ static UINT8 (*read)(UINT32) = NULL;
+ static void (*write)(UINT32, UINT8) = NULL;
+ static UINT8 (*readio)(UINT16) = NULL;
+diff --git a/cores/gb/Makefile.libretro b/cores/gb/Makefile.libretro
+index fc7c4c88..fcd5324c 100644
+--- a/cores/gb/Makefile.libretro
++++ b/cores/gb/Makefile.libretro
+@@ -435,7 +435,7 @@ else
+    CC = gcc
+    CXX = g++
+    SHARED := -shared -static-libgcc -static-libstdc++ -Wl,-no-undefined -Wl,-version-script=$(version_script)
+-   LDFLAGS := -lws2_32
++   LDFLAGS += -lws2_32
+ endif
+ 
+ ifeq ($(DEBUG), 1)
+diff --git a/cores/genesis/libretro/libretro-common/memmap/memmap.c b/cores/genesis/libretro/libretro-common/memmap/memmap.c
+index a2b56d70..dfd57d58 100644
+--- a/cores/genesis/libretro/libretro-common/memmap/memmap.c
++++ b/cores/genesis/libretro/libretro-common/memmap/memmap.c
+@@ -52,13 +52,17 @@ void* mmap(void *addr, size_t len, int prot, int flags, int fildes, size_t offse
+ {
+    void     *map = (void*)NULL;
+    HANDLE handle = INVALID_HANDLE_VALUE;
++   /* Anonymous mappings pass fildes = -1. UCRT's _get_osfhandle(-1) triggers
++    * the invalid-parameter handler (process abort) instead of returning
++    * INVALID_HANDLE_VALUE like msvcrt did, so handle it here. */
++   HANDLE fh = fildes < 0 ? INVALID_HANDLE_VALUE : (HANDLE)_get_osfhandle(fildes);
+ 
+    switch (prot)
+    {
+       case PROT_READ:
+       default:
+          {
+-            handle = CreateFileMapping((HANDLE) _get_osfhandle(fildes), 0, PAGE_READONLY, 0,
++            handle = CreateFileMapping(fh, 0, PAGE_READONLY, 0,
+                   len, 0);
+             if (!handle)
+                break;
+@@ -68,7 +72,7 @@ void* mmap(void *addr, size_t len, int prot, int flags, int fildes, size_t offse
+          }
+       case PROT_WRITE:
+          {
+-            handle = CreateFileMapping((HANDLE) _get_osfhandle(fildes),0,PAGE_READWRITE,0,
++            handle = CreateFileMapping(fh,0,PAGE_READWRITE,0,
+                   len, 0);
+             if (!handle)
+                break;
+@@ -78,7 +82,7 @@ void* mmap(void *addr, size_t len, int prot, int flags, int fildes, size_t offse
+          }
+       case PROT_READWRITE:
+          {
+-            handle = CreateFileMapping((HANDLE) _get_osfhandle(fildes),0,PAGE_READWRITE,0,
++            handle = CreateFileMapping(fh,0,PAGE_READWRITE,0,
+                   len, 0);
+             if (!handle)
+                break;
+diff --git a/setup.py b/setup.py
+index 61d9bc6e..507c4a4a 100644
+--- a/setup.py
++++ b/setup.py
+@@ -27,7 +27,16 @@ class CMakeBuild(build_ext):
+         # These directly specify Python artifacts
+         python_executable = f"-DPython_EXECUTABLE={sys.executable}"
+         python_include_dir = f"-DPython_INCLUDE_DIR={sysconfig.get_path('include')}"
+-        python_library = f"-DPython_LIBRARY={sysconfig.get_path('platlib')}"
++        if sys.platform == "win32":
++            # Link the extension against the interpreter's import library.
++            pylib = os.path.join(
++                sys.base_prefix,
++                "libs",
++                f"python{sys.version_info.major}{sys.version_info.minor}.lib",
++            )
++            python_library = f"-DPython_LIBRARY={pylib}"
++        else:
++            python_library = f"-DPython_LIBRARY={sysconfig.get_path('platlib')}"
+ 
+         # Allow users to pass extra CMake configure flags when building via pip.
+         # Example:
+@@ -42,7 +51,7 @@ class CMakeBuild(build_ext):
+             "cmake",
+             ".",
+             "-G",
+-            "Unix Makefiles",
++            "MSYS Makefiles" if sys.platform == "win32" else "Unix Makefiles",
+             build_type,
+             pyext_suffix,
+             pylib_dir,
+diff --git a/src/utils.h b/src/utils.h
+index 580d5495..26a500bd 100644
+--- a/src/utils.h
++++ b/src/utils.h
+@@ -1,5 +1,6 @@
+ #pragma once
+ 
++#include <cstdint>
+ #include <string>
+ #include <vector>
+ 

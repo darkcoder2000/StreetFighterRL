@@ -193,3 +193,7 @@ runs/
 
 # uv virtual environment
 .venv/
+
+# Windows stable-retro wheel build
+build/
+dist/
