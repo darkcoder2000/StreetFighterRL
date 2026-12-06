@@ -100,6 +100,8 @@ def main():
     ap.add_argument("--frame-skip", type=int, default=4)
     ap.add_argument("--frame-stack", type=int, default=4)
     ap.add_argument("--no-specials", action="store_true")
+    ap.add_argument("--color", action="store_true",
+                    help="RGB observations instead of grayscale (the fighters stand out from the crowd)")
     ap.add_argument("--checkpoint-every", type=int, default=1_000_000)
     args = ap.parse_args()
 
@@ -113,7 +115,7 @@ def main():
         json.dump({**vars(args), "states": states}, f, indent=2)
 
     env_kwargs = dict(states=states, episode=args.episode, frame_skip=args.frame_skip,
-                      use_specials=not args.no_specials)
+                      use_specials=not args.no_specials, grayscale=not args.color)
     fns = [make_env(i, args.seed, **env_kwargs) for i in range(args.n_envs)]
     venv = SubprocVecEnv(fns) if args.n_envs > 1 else DummyVecEnv(fns)
     venv = VecMonitor(venv)

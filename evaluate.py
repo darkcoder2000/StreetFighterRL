@@ -40,15 +40,19 @@ def main():
     ap.add_argument("--seed", type=int, default=123)
     args = ap.parse_args()
 
-    states = find_states(args.states)
-    env = SF2Env(states=states, episode=args.episode, use_specials=not args.no_specials, seed=args.seed)
-    raw_env = env
-    venv = VecFrameStack(DummyVecEnv([lambda: env]), args.frame_stack, channels_order="last")
     # The schedules are cloudpickled lambdas (Python bytecode). They are not needed for
     # inference, and unpickling them under a different Python version can crash,
     # so replace them.
     custom_objects = {"learning_rate": 0.0, "lr_schedule": lambda _: 0.0, "clip_range": lambda _: 0.0}
     model = None if args.model == "random" else PPO.load(args.model, device="cpu", custom_objects=custom_objects)
+    # Color models see 3 channels per stacked frame, grayscale models 1.
+    color = model is not None and model.observation_space.shape[-1] == 3 * args.frame_stack
+
+    states = find_states(args.states)
+    env = SF2Env(states=states, episode=args.episode, use_specials=not args.no_specials, seed=args.seed,
+                 grayscale=not color)
+    raw_env = env
+    venv = VecFrameStack(DummyVecEnv([lambda: env]), args.frame_stack, channels_order="last")
 
     writer = None
     if args.video:

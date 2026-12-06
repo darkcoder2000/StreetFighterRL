@@ -36,7 +36,9 @@ try:
 except ImportError:  # older installs
     import retro  # type: ignore
 
-from .actions import build_action_table
+from .actions import build_action_table, buttons_to_array
+
+ATTACK_MASK = buttons_to_array(["X", "Y", "Z", "A", "B", "C"])
 
 GAME = "StreetFighterIISpecialChampionEdition-Genesis-v0"
 MAX_HEALTH = 176
@@ -72,6 +74,7 @@ class SF2Env(gym.Env):
         obs_size: tuple[int, int] = (100, 128),  # (height, width) = half res
         grayscale: bool = True,
         use_specials: bool = True,
+        release_attacks: bool = True,
         random_noops: int = 30,
         win_bonus: float = 1.0,
         damage_taken_weight: float = 1.0,
@@ -86,6 +89,7 @@ class SF2Env(gym.Env):
         self.frame_skip = frame_skip
         self.obs_h, self.obs_w = obs_size
         self.grayscale = grayscale
+        self.release_attacks = release_attacks
         self.random_noops = random_noops
         self.win_bonus = win_bonus
         self.damage_taken_weight = damage_taken_weight
@@ -161,8 +165,17 @@ class SF2Env(gym.Env):
 
     def _frames_for(self, action: int):
         for buttons, n in self.macros[int(action)]:
-            for _ in range(n or self.frame_skip):
-                yield buttons
+            if n:  # special-move macro: exact timing
+                for _ in range(n):
+                    yield buttons
+                continue
+            for i in range(self.frame_skip):
+                # SF2 attacks fire on the button press, not while held. Releasing the
+                # attack buttons on the last frame lets "same attack again" register.
+                if self.release_attacks and i == self.frame_skip - 1 and self.frame_skip > 1:
+                    yield buttons & ~ATTACK_MASK
+                else:
+                    yield buttons
 
     def step(self, action):
         reward = 0.0
