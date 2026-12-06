@@ -80,6 +80,7 @@ class SF2Env(gym.Env):
         damage_taken_weight: float = 1.0,
         max_episode_steps: int | None = None,
         seed: int | None = None,
+        balance_opponents: bool = True,
     ):
         super().__init__()
         assert episode in ("round", "match", "game")
@@ -108,6 +109,17 @@ class SF2Env(gym.Env):
             use_restricted_actions=retro.Actions.ALL,
             render_mode="rgb_array",
         )
+        # Sample start states balanced per opponent (uniform opponent, then uniform state),
+        # so an opponent with one state (e.g. stage-1 Guile) isn't drowned out by
+        # opponents with many harvested states.
+        self.state_groups = [list(self.state_files)]
+        if balance_opponents and len(self.state_files) > 1:
+            groups: dict[str, list[str]] = {}
+            for f in self.state_files:
+                self.raw.initial_state = self._load_state(f)
+                self.raw.reset()
+                groups.setdefault(self.opponent(), []).append(f)
+            self.state_groups = [groups[k] for k in sorted(groups)]
         self.last_rgb = None  # full-resolution frame, for videos
 
     # ------------------------------------------------------------------ utils
@@ -136,7 +148,7 @@ class SF2Env(gym.Env):
         if seed is not None:
             self.rng.seed(seed)
         options = options or {}
-        self.state_name = options.get("state") or self.rng.choice(self.state_files)
+        self.state_name = options.get("state") or self.rng.choice(self.rng.choice(self.state_groups))
         self.raw.initial_state = self._load_state(self.state_name)
         frame, _ = self.raw.reset()
         noop = np.zeros(12, np.int8)
