@@ -25,9 +25,7 @@ Paste the prompt below into Claude Code, started in the root of this repository 
 - PPO stats from the old runs: approx_kl was 0.03–0.07 and clip_fraction 0.3–0.4, which is high. If learning is noisy, try a larger `--batch-size` (2048–4096) or a lower `--lr`.
 
 ### Start states (curriculum)
-`states/` holds 14 start states:
-- 3 hand-made (stage01 Guile, stage02 Ken, stage03 Chun-Li).
-- 11 harvested (`stageNN_seed1_tryK.state`, stages 2–6).
+`states/` holds the 3 hand-made start states: stage01 Guile, stage02 Ken, stage03 Chun-Li. The states harvested with the old, pre-fix models were deleted. Harvest new ones once the first color run is reasonably strong.
 
 `harvest_states.py <model> --states states/ --tries 40 --seed <new seed>` plays the arcade ladder and saves a state each time a new opponent is reached. The stage number means ladder progress; the opponent order can differ between playthroughs.
 
