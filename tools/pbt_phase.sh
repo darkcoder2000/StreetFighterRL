@@ -7,11 +7,13 @@ cd "$(dirname "$0")/.."
 phase=$1; steps=$2; nenv=$3; resume=${4:-}; shift $(( $# < 4 ? $# : 4 ))
 res=(); [ -n "$resume" ] && res=(--resume "$resume")
 
+# Spans the phase-1/2 winners (batch 1024/ent 0.01 and batch 3072/ent 0.005).
+# gamma 0.97 + ent 0.02 came last twice and was dropped.
 variants=(
-  "--seed 11 --batch-size 1024 --ent-coef 0.01  --gamma 0.95"
-  "--seed 12 --batch-size 2048 --ent-coef 0.01  --gamma 0.95"
-  "--seed 13 --batch-size 3072 --ent-coef 0.005 --gamma 0.95"
-  "--seed 14 --batch-size 2048 --ent-coef 0.02  --gamma 0.97"
+  "--seed 11 --batch-size 1024 --ent-coef 0.01   --gamma 0.95"
+  "--seed 12 --batch-size 2048 --ent-coef 0.0075 --gamma 0.95"
+  "--seed 13 --batch-size 3072 --ent-coef 0.005  --gamma 0.95"
+  "--seed 14 --batch-size 4096 --ent-coef 0.005  --gamma 0.95"
 )
 names=(a b c d)
 for g in 0 1 2 3; do
