@@ -99,6 +99,5 @@ train.py            PPO training (parallel envs, win-rate logging, best-model sa
 evaluate.py         win-rate per opponent, full-ladder runs, video / live view
 harvest_states.py   collect save states of new opponents for the curriculum
 states/             start states (stage01 = bundled Level 1 Guile)
-models/demo_400k_steps.zip   short CPU demo run (42% round win-rate); resume from it with --resume
 tools/windows-wheel/         build script + patch for the native Windows stable-retro wheel
 ```
