@@ -27,7 +27,7 @@ uv sync                                  # creates .venv from uv.lock (Python 3.
 uv run python -m stable_retro.import roms
 ```
 
-On Windows, PyPI's `torch` is the CPU-only build, so training runs on the CPU there.
+On Windows, `pyproject.toml` installs the CUDA build of `torch` (cu132 index), because PyPI's Windows `torch` is CPU-only. Linux uses PyPI's `torch`, which already includes CUDA.
 
 ### Windows: stable-retro wheel
 
