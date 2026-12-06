@@ -46,7 +46,8 @@ def main():
     custom_objects = {"learning_rate": 0.0, "lr_schedule": lambda _: 0.0, "clip_range": lambda _: 0.0}
     model = None if args.model == "random" else PPO.load(args.model, device="cpu", custom_objects=custom_objects)
     # Color models see 3 channels per stacked frame, grayscale models 1.
-    color = model is not None and model.observation_space.shape[-1] == 3 * args.frame_stack
+    # SB3 stores image spaces channel-first, so check both ends of the shape.
+    color = model is not None and 3 * args.frame_stack in (model.observation_space.shape[0], model.observation_space.shape[-1])
 
     states = find_states(args.states)
     env = SF2Env(states=states, episode=args.episode, use_specials=not args.no_specials, seed=args.seed,

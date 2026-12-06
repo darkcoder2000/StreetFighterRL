@@ -1,0 +1,207 @@
+"""Population-based training campaign: train 4 variants (one per GPU), evaluate,
+keep the best, harvest new start states with it, resume all variants from it.
+
+usage: python tools/campaign.py --phase 1 [--resume model.zip] --deadline 2026-12-07T07:00
+       [--steps 4000000] [--envs 12] [--cpus 0-11,18-29]
+If runs/<phase-name>{a,b,c,d} are already training, it waits for them first.
+Writes runs/campaign/report.md (one block per phase) and phaseN.json.
+Stops when the target is met, or when there is no time left for a useful phase.
+"""
+import argparse
+import datetime as dt
+import glob
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+PY = sys.executable
+OUT = os.path.join(ROOT, "runs", "campaign")
+STEPS_PER_HOUR = 1.6e6          # per run, measured with 12 envs on 6 logical cores
+EVAL_HOURS = 0.75               # evaluation + harvest between phases (upper estimate)
+TARGET_OPP, TARGET_LADDER = 0.90, 0.80
+
+
+def log(msg):
+    line = f"[{dt.datetime.now():%H:%M:%S}] {msg}"
+    print(line, flush=True)
+    with open(os.path.join(OUT, "campaign.log"), "a") as f:
+        f.write(line + "\n")
+
+
+def trainer_pids(phase_name):
+    out = subprocess.run(["pgrep", "-f", f"train.py .*--run-name {phase_name}[abcd]( |$)"],
+                         capture_output=True, text=True).stdout
+    return [int(p) for p in out.split()]
+
+
+def wait_for_phase(phase_name, stop_at):
+    while True:
+        pids = [p for p in trainer_pids(phase_name)
+                if "python" in open(f"/proc/{p}/cmdline", "rb").read().split(b"\0")[0].decode(errors="ignore")]
+        if not pids:
+            return
+        if dt.datetime.now() >= stop_at:
+            log(f"deadline reached, interrupting {phase_name} trainers {pids} (they save final_model)")
+            for p in pids:
+                try:
+                    os.kill(p, signal.SIGINT)
+                except ProcessLookupError:
+                    pass
+            time.sleep(90)
+            continue
+        time.sleep(60)
+
+
+def evaluate(model, cpus, episode="round", episodes=192, deterministic=True, states="states/"):
+    fd, path = tempfile.mkstemp(suffix=".json")
+    os.close(fd)
+    cmd = [PY, "tools/eval_parallel.py", model, "--episode", episode, "--episodes", str(episodes),
+           "--shards", str(min(episodes, len(parse_cpus(cpus)))), "--cpus", cpus, "--states", states,
+           "--json", path]
+    if deterministic:
+        cmd.append("--deterministic")
+    out = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True).stdout
+    log(out.rstrip())
+    with open(path) as f:
+        res = json.load(f)
+    os.remove(path)
+    return res
+
+
+def parse_cpus(spec):
+    out = []
+    for part in spec.split(","):
+        a, _, b = part.partition("-")
+        out += list(range(int(a), int(b or a) + 1))
+    return out
+
+
+def harvest(model, cpus, phase, per_stage_cap=4):
+    """Play the ladder from every start state in parallel; add new states for thin stages."""
+    cpu_list = parse_cpus(cpus)
+    tmp = tempfile.mkdtemp(prefix="harvest_")
+    procs = []
+    for i, c in enumerate(cpu_list):
+        seed = phase * 100 + i
+        d = os.path.join(tmp, str(i))
+        procs.append(subprocess.Popen(
+            ["taskset", "-c", str(c), PY, "harvest_states.py", model, "--states", "states/",
+             "--out", d, "--tries", "3", "--max-per-stage", "1", "--seed", str(seed)],
+            cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            env={**os.environ, "CUDA_VISIBLE_DEVICES": "", "OMP_NUM_THREADS": "1"}))
+    for p in procs:
+        p.wait()
+    sdir = os.path.join(ROOT, "states")
+    have = {}
+    for f in os.listdir(sdir):
+        m = re.match(r"stage(\d\d)_", f)
+        if m:
+            have[int(m[1])] = have.get(int(m[1]), 0) + 1
+    added = []
+    for f in sorted(glob.glob(os.path.join(tmp, "*", "stage*.state"))):
+        st = int(os.path.basename(f)[5:7])
+        if have.get(st, 0) < per_stage_cap:
+            dst = os.path.join(sdir, os.path.basename(f))
+            if not os.path.exists(dst):
+                shutil.copy(f, dst)
+                have[st] = have.get(st, 0) + 1
+                added.append(os.path.basename(f))
+    shutil.rmtree(tmp)
+    log(f"harvest: added {len(added)} state(s): {added}; per stage now {dict(sorted(have.items()))}")
+    return added, have
+
+
+def schedule(phase):
+    """Learning-rate / clip schedule per phase, decaying over the campaign."""
+    lr = max(2.5e-4 * 0.75 ** (phase - 1), 5e-5)
+    return ["--lr", f"{lr:.2e}", "--lr-end", f"{lr * 0.4:.2e}",
+            "--clip", "0.15" if phase <= 2 else "0.1", "--clip-end", "0.05"]
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--phase", type=int, required=True)
+    ap.add_argument("--resume", default="")
+    ap.add_argument("--deadline", required=True, help="ISO time when GPUs must be free")
+    ap.add_argument("--steps", type=int, default=4_000_000)
+    ap.add_argument("--envs", type=int, default=12)
+    ap.add_argument("--cpus", default="0-11,18-29", help="cores for eval/harvest (training's 24)")
+    args = ap.parse_args()
+    os.makedirs(OUT, exist_ok=True)
+    deadline = dt.datetime.fromisoformat(args.deadline)
+    stop_at = deadline - dt.timedelta(minutes=10)
+
+    phase, resume = args.phase, args.resume
+    while True:
+        name = f"p{phase}"
+        if not trainer_pids(name) and not os.path.exists(os.path.join(ROOT, "runs", f"{name}a")):
+            hours_left = (stop_at - dt.datetime.now()).total_seconds() / 3600 - EVAL_HOURS
+            steps = int(min(args.steps, hours_left * STEPS_PER_HOUR) // 100_000 * 100_000)
+            if steps < 1_000_000:
+                log(f"not enough time for another phase ({hours_left:.2f} h); stopping")
+                break
+            have_stages = {int(f[5:7]) for f in os.listdir(os.path.join(ROOT, "states")) if f[:5] == "stage"}
+            # once most of the ladder has start states, train on whole matches
+            episode = "match" if max(have_stages) >= 10 else "round"
+            extra = schedule(phase) + ["--episode", episode]
+            log(f"starting phase {phase}: {steps:,} steps per run, resume={resume or 'fresh'}, {' '.join(extra)}")
+            subprocess.run(["tools/pbt_phase.sh", name, str(steps), str(args.envs), resume] + extra,
+                           cwd=ROOT, check=True)
+            time.sleep(60)
+        log(f"waiting for phase {phase} to finish")
+        wait_for_phase(name, stop_at)
+
+        # evaluate the population (deterministic, as that plays better)
+        results = {}
+        for v in "abcd":
+            m = os.path.join(ROOT, "runs", f"{name}{v}", "final_model.zip")
+            if os.path.exists(m):
+                results[v] = evaluate(m, args.cpus)
+        def score(r):
+            rates = [o["rate"] for o in r["per_opponent"].values()]
+            return r["round_win_rate"] + 0.5 * min(rates)
+        best_v = max(results, key=lambda v: score(results[v]))
+        best = os.path.join(OUT, f"best_p{phase}.zip")
+        shutil.copy(os.path.join(ROOT, "runs", f"{name}{best_v}", "final_model.zip"), best)
+        log(f"phase {phase}: best variant {best_v}")
+
+        sampled = evaluate(best, args.cpus, deterministic=False)
+        ladder = evaluate(best, args.cpus, episode="game", episodes=48, states="states/stage01_guile.state")
+        added, have = harvest(best, args.cpus, phase)
+
+        det = results[best_v]
+        full_rate = ladder.get("full_clears", 0) / max(len(ladder.get("stages", [])), 1)
+        rep = {"phase": phase, "best_variant": best_v, "best_model": best,
+               "population": {v: r["round_win_rate"] for v, r in results.items()},
+               "deterministic": det, "sampled": sampled, "ladder": ladder,
+               "harvested": added, "states_per_stage": have, "time": dt.datetime.now().isoformat()}
+        with open(os.path.join(OUT, f"phase{phase}.json"), "w") as f:
+            json.dump(rep, f, indent=2)
+        with open(os.path.join(OUT, "report.md"), "a") as f:
+            f.write(f"\n## Phase {phase} ({dt.datetime.now():%Y-%m-%d %H:%M}), best variant {best_v}\n")
+            f.write("population det. win-rate: " +
+                    ", ".join(f"{v}={r['round_win_rate']:.0%}" for v, r in results.items()) + "\n")
+            f.write(f"best: deterministic {det['round_win_rate']:.1%}, sampled {sampled['round_win_rate']:.1%}\n")
+            for o, d in sorted(det["per_opponent"].items(), key=lambda kv: kv[1]["rate"]):
+                f.write(f"  {o:<10} {d['wins']}/{d['rounds']} = {d['rate']:.0%}\n")
+            f.write(f"ladder: stages {sorted(ladder.get('stages', []))}, mean {ladder.get('mean_stages', 0):.2f}, "
+                    f"full clears {ladder.get('full_clears', 0)}/{len(ladder.get('stages', []))}\n")
+            f.write(f"harvested {len(added)} states; per stage {dict(sorted(have.items()))}\n")
+        log(f"phase {phase} done; report in runs/campaign/report.md")
+
+        if (all(o["rate"] >= TARGET_OPP for o in det["per_opponent"].values())
+                and len(det["per_opponent"]) >= 12 and full_rate >= TARGET_LADDER):
+            log("TARGET MET")
+            break
+        phase, resume = phase + 1, best
+
+
+if __name__ == "__main__":
+    main()
