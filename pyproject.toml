@@ -28,3 +28,12 @@ environments = [
 stable-retro = [
     { url = "https://github.com/darkcoder2000/StreetFighterRL/releases/download/stable-retro-1.0.2-win/stable_retro-1.0.2-cp312-cp312-win_amd64.whl", marker = "sys_platform == 'win32'" },
 ]
+# PyPI's Windows torch is CPU-only; use the CUDA build there (Linux PyPI wheels already ship CUDA).
+torch = [
+    { index = "pytorch-cu132", marker = "sys_platform == 'win32'" },
+]
+
+[[tool.uv.index]]
+name = "pytorch-cu132"
+url = "https://download.pytorch.org/whl/cu132"
+explicit = true
