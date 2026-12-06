@@ -37,7 +37,9 @@ def main():
     os.makedirs(args.out, exist_ok=True)
     env = SF2Env(states=find_states(args.states), episode="game", seed=args.seed)
     venv = VecFrameStack(DummyVecEnv([lambda: env]), 4, channels_order="last")
-    model = None if args.model == "random" else PPO.load(args.model, device="cpu")
+    # Schedules are only needed for training; unpickling them across Python versions can crash.
+    custom_objects = {"learning_rate": 0.0, "lr_schedule": lambda _: 0.0, "clip_range": lambda _: 0.0}
+    model = None if args.model == "random" else PPO.load(args.model, device="cpu", custom_objects=custom_objects)
 
     def count(stage):
         return len([f for f in os.listdir(args.out) if f.startswith(f"stage{stage:02d}_")])
