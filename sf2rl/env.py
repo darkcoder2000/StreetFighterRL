@@ -164,7 +164,12 @@ class SF2Env(gym.Env):
             "opponent": self.opponent(),
         }
 
+    def is_bonus_stage(self) -> bool:
+        return int(self.raw.get_ram()[STAGE_ADDR]) >= 12
+
     def opponent(self) -> str:
+        if self.is_bonus_stage():
+            return "Bonus"
         cid = int(self.raw.get_ram()[OPPONENT_ADDR])
         return CHARACTERS[cid] if cid < len(CHARACTERS) else f"id{cid}"
 
@@ -243,7 +248,10 @@ class SF2Env(gym.Env):
 
 
 # Opponent character id (P2 struct, 0xFF845A), in SF2's internal order (US names).
+# On bonus stages it keeps the previous opponent, so check the stage id (0xFF96AA):
+# the fighters' home stages are 0-11, bonus stages are >= 12.
 OPPONENT_ADDR = 0x845A
+STAGE_ADDR = 0x96AA
 CHARACTERS = ["Ryu", "E.Honda", "Blanka", "Guile", "Ken", "Chun-Li",
               "Zangief", "Dhalsim", "M.Bison", "Sagat", "Balrog", "Vega"]
 

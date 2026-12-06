@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import signal
 from collections import defaultdict, deque
 
 import numpy as np
@@ -149,6 +150,12 @@ def main():
         CheckpointCallback(max(args.checkpoint_every // args.n_envs, 1), os.path.join(run_dir, "checkpoints"),
                            name_prefix="ppo_sf2"),
     ])
+    # Background jobs (nohup ... &) start with SIGINT ignored. Make SIGINT and SIGTERM
+    # interrupt training so the finally-block still saves final_model.zip.
+    def _interrupt(signum, frame):
+        raise KeyboardInterrupt
+    signal.signal(signal.SIGINT, _interrupt)
+    signal.signal(signal.SIGTERM, _interrupt)
     try:
         model.learn(total_timesteps=args.total_steps, callback=callbacks,
                     reset_num_timesteps=True, progress_bar=False)

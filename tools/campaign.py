@@ -48,10 +48,10 @@ def wait_for_phase(phase_name, stop_at):
         if not pids:
             return
         if dt.datetime.now() >= stop_at:
-            log(f"deadline reached, interrupting {phase_name} trainers {pids} (they save final_model)")
+            log(f"deadline reached, terminating {phase_name} trainers {pids} (they save final_model)")
             for p in pids:
                 try:
-                    os.kill(p, signal.SIGINT)
+                    os.kill(p, signal.SIGTERM)
                 except ProcessLookupError:
                     pass
             time.sleep(90)
@@ -83,8 +83,22 @@ def parse_cpus(spec):
     return out
 
 
-def harvest(model, cpus, phase, per_stage_cap=4):
-    """Play the ladder from every start state in parallel; add new states for thin stages."""
+_classifier = None
+
+
+def opponent_of(state):
+    """Opponent in a start state ("Bonus" for bonus stages)."""
+    global _classifier
+    if _classifier is None:
+        sys.path.insert(0, ROOT)
+        from sf2rl.env import SF2Env
+        _classifier = SF2Env(states=[state], grayscale=False)
+    _classifier.reset(options={"state": state})
+    return _classifier.opponent()
+
+
+def harvest(model, cpus, phase, per_opp_cap=3, tries=6):
+    """Play the ladder from every start state in parallel; add states for thinly covered opponents."""
     cpu_list = parse_cpus(cpus)
     tmp = tempfile.mkdtemp(prefix="harvest_")
     procs = []
@@ -93,7 +107,7 @@ def harvest(model, cpus, phase, per_stage_cap=4):
         d = os.path.join(tmp, str(i))
         procs.append(subprocess.Popen(
             ["taskset", "-c", str(c), PY, "harvest_states.py", model, "--states", "states/",
-             "--out", d, "--tries", "3", "--max-per-stage", "1", "--seed", str(seed)],
+             "--out", d, "--tries", str(tries), "--max-per-stage", "2", "--seed", str(seed)],
             cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             env={**os.environ, "CUDA_VISIBLE_DEVICES": "", "OMP_NUM_THREADS": "1"}))
     for p in procs:
@@ -101,20 +115,26 @@ def harvest(model, cpus, phase, per_stage_cap=4):
     sdir = os.path.join(ROOT, "states")
     have = {}
     for f in os.listdir(sdir):
-        m = re.match(r"stage(\d\d)_", f)
-        if m:
-            have[int(m[1])] = have.get(int(m[1]), 0) + 1
+        if f.endswith(".state"):
+            o = opponent_of(os.path.join(sdir, f))
+            have[o] = have.get(o, 0) + 1
+    cands = []
+    for f in glob.glob(os.path.join(tmp, "*", "stage*.state")):
+        o = opponent_of(f)
+        if o != "Bonus":
+            cands.append((o, f))
+    # rarest opponents first, deeper stages first
+    cands.sort(key=lambda of: (have.get(of[0], 0), -int(os.path.basename(of[1])[5:7])))
     added = []
-    for f in sorted(glob.glob(os.path.join(tmp, "*", "stage*.state"))):
-        st = int(os.path.basename(f)[5:7])
-        if have.get(st, 0) < per_stage_cap:
-            dst = os.path.join(sdir, os.path.basename(f))
-            if not os.path.exists(dst):
-                shutil.copy(f, dst)
-                have[st] = have.get(st, 0) + 1
-                added.append(os.path.basename(f))
+    for o, f in cands:
+        dst = os.path.join(sdir, os.path.basename(f))
+        if have.get(o, 0) < per_opp_cap and not os.path.exists(dst):
+            shutil.copy(f, dst)
+            have[o] = have.get(o, 0) + 1
+            added.append(f"{os.path.basename(f)}={o}")
+    seen = sorted({o for o, _ in cands})
     shutil.rmtree(tmp)
-    log(f"harvest: added {len(added)} state(s): {added}; per stage now {dict(sorted(have.items()))}")
+    log(f"harvest: reached {seen}; added {len(added)} state(s): {added}; per opponent now {dict(sorted(have.items()))}")
     return added, have
 
 
@@ -147,9 +167,10 @@ def main():
             if steps < 1_000_000:
                 log(f"not enough time for another phase ({hours_left:.2f} h); stopping")
                 break
-            have_stages = {int(f[5:7]) for f in os.listdir(os.path.join(ROOT, "states")) if f[:5] == "stage"}
-            # once most of the ladder has start states, train on whole matches
-            episode = "match" if max(have_stages) >= 10 else "round"
+            opps = {opponent_of(os.path.join(ROOT, "states", f))
+                    for f in os.listdir(os.path.join(ROOT, "states")) if f.endswith(".state")}
+            # once most opponents have start states, train on whole matches
+            episode = "match" if len(opps) >= 10 else "round"
             extra = schedule(phase) + ["--episode", episode]
             log(f"starting phase {phase}: {steps:,} steps per run, resume={resume or 'fresh'}, {' '.join(extra)}")
             subprocess.run(["tools/pbt_phase.sh", name, str(steps), str(args.envs), resume] + extra,
@@ -181,7 +202,7 @@ def main():
         rep = {"phase": phase, "best_variant": best_v, "best_model": best,
                "population": {v: r["round_win_rate"] for v, r in results.items()},
                "deterministic": det, "sampled": sampled, "ladder": ladder,
-               "harvested": added, "states_per_stage": have, "time": dt.datetime.now().isoformat()}
+               "harvested": added, "states_per_opponent": have, "time": dt.datetime.now().isoformat()}
         with open(os.path.join(OUT, f"phase{phase}.json"), "w") as f:
             json.dump(rep, f, indent=2)
         with open(os.path.join(OUT, "report.md"), "a") as f:
@@ -193,7 +214,7 @@ def main():
                 f.write(f"  {o:<10} {d['wins']}/{d['rounds']} = {d['rate']:.0%}\n")
             f.write(f"ladder: stages {sorted(ladder.get('stages', []))}, mean {ladder.get('mean_stages', 0):.2f}, "
                     f"full clears {ladder.get('full_clears', 0)}/{len(ladder.get('stages', []))}\n")
-            f.write(f"harvested {len(added)} states; per stage {dict(sorted(have.items()))}\n")
+            f.write(f"harvested {len(added)} states; start states per opponent {dict(sorted(have.items()))}\n")
         log(f"phase {phase} done; report in runs/campaign/report.md")
 
         if (all(o["rate"] >= TARGET_OPP for o in det["per_opponent"].values())

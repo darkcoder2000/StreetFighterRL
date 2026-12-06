@@ -61,7 +61,8 @@ def main():
             last_stage = env.matches_won
             pending = True
         ram = env.prev
-        if pending and ram["health"] == MAX_HEALTH and ram["enemy_health"] == MAX_HEALTH \
+        # bonus stages (car, barrels, drums) are not fights: wait for the next opponent
+        if pending and not env.is_bonus_stage() and ram["health"] == MAX_HEALTH and ram["enemy_health"] == MAX_HEALTH \
                 and ram["matches_won"] == 0 and ram["enemy_matches_won"] == 0:
             pending = False
             name = os.path.basename(env.state_name)
