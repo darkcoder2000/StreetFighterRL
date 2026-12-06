@@ -125,7 +125,12 @@ def main():
         print("Resuming from", args.resume)
         model = PPO.load(args.resume, env=venv, device=args.device,
                          custom_objects={"learning_rate": linear(args.lr, args.lr_end),
-                                         "clip_range": linear(args.clip, args.clip_end)})
+                                         "clip_range": linear(args.clip, args.clip_end),
+                                         # let a resumed run take new hyperparameters
+                                         # (population-based training variants)
+                                         "n_steps": args.n_steps, "batch_size": args.batch_size,
+                                         "n_epochs": args.n_epochs, "gamma": args.gamma,
+                                         "gae_lambda": args.gae_lambda, "ent_coef": args.ent_coef})
         model.tensorboard_log = os.path.join(run_dir, "tb")
     else:
         model = PPO(

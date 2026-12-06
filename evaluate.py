@@ -60,6 +60,7 @@ def main():
         writer = cv2.VideoWriter(args.video, cv2.VideoWriter_fourcc(*"mp4v"), 60 / raw_env.frame_skip, (w * 2, h * 2))
 
     per_state = defaultdict(list)
+    per_opp = defaultdict(list)
     stages, rounds_w, rounds_l = [], 0, 0
     obs = venv.reset()
     ep = 0
@@ -83,6 +84,7 @@ def main():
                 break
         if info.get("round_result"):
             per_state[info["state"]].append(info["round_result"] == "win")
+            per_opp[info["opponent"]].append(info["round_result"] == "win")
         if done[0]:
             ep += 1
             rounds_w += info["rounds_won"]
@@ -103,6 +105,9 @@ def main():
         print(f"round win-rate: {wins}/{total} = {wins / total:.1%}")
     for s, v in sorted(per_state.items()):
         print(f"  {s:<45} {sum(v):>3}/{len(v):<3} = {np.mean(v):.0%}")
+    print("per opponent:")
+    for o, v in sorted(per_opp.items(), key=lambda kv: np.mean(kv[1])):
+        print(f"  {o:<10} {sum(v):>3}/{len(v):<3} = {np.mean(v):.0%}")
     if args.episode == "game":
         print(f"stages cleared per playthrough: {stages} (mean {np.mean(stages):.2f})")
     venv.close()

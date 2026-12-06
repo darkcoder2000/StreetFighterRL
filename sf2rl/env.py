@@ -161,7 +161,12 @@ class SF2Env(gym.Env):
             "damage_dealt": self.damage_dealt,
             "damage_taken": self.damage_taken,
             "state": os.path.basename(self.state_name),
+            "opponent": self.opponent(),
         }
+
+    def opponent(self) -> str:
+        cid = int(self.raw.get_ram()[OPPONENT_ADDR])
+        return CHARACTERS[cid] if cid < len(CHARACTERS) else f"id{cid}"
 
     def _frames_for(self, action: int):
         for buttons, n in self.macros[int(action)]:
@@ -235,6 +240,12 @@ class SF2Env(gym.Env):
 
     def close(self):
         self.raw.close()
+
+
+# Opponent character id (P2 struct, 0xFF845A), in SF2's internal order (US names).
+OPPONENT_ADDR = 0x845A
+CHARACTERS = ["Ryu", "E.Honda", "Blanka", "Guile", "Ken", "Chun-Li",
+              "Zangief", "Dhalsim", "M.Bison", "Sagat", "Balrog", "Vega"]
 
 
 def make_env(rank: int = 0, seed: int = 0, **kwargs):
