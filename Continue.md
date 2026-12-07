@@ -14,7 +14,7 @@ Paste the prompt below into Claude Code, started in the root of this repository 
 
 ### Goal and target
 - A PPO agent (Stable-Baselines3, `CnnPolicy`) that plays SF2' Special Champion Edition (Genesis) as Ryu.
-- **"Really good" means:** at least 90% round win-rate against every opponent (`evaluate.py --states states/`), and clearing the full 12-stage arcade ladder in at least 80% of playthroughs (`evaluate.py --episode game`).
+- **"Really good" means:** at least 90% round win-rate against every opponent (`evaluate.py --states states/`), and clearing the full 12-stage arcade ladder in at least 80% of playthroughs (`evaluate.py --episode game`). That mean the player attacks effecticly the enemy and blocks attacks from enemy successfully.
 
 ### What has been learned so far (December 2026, Windows box, 16 CPU cores + RTX 4070)
 - Runs c1–c3 used grayscale and about 45M steps. They reached only about 40% round win-rate. Over 100 rounds: random actions 29%, the trained policy sampled 45%, deterministic 59%. The policy entropy stayed near uniform (3.9 of a 4.23 maximum).
