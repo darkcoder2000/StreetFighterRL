@@ -81,6 +81,7 @@ class SF2Env(gym.Env):
         max_episode_steps: int | None = None,
         seed: int | None = None,
         balance_opponents: bool = True,
+        opponent_weights: dict[str, float] | None = None,
     ):
         super().__init__()
         assert episode in ("round", "match", "game")
@@ -113,6 +114,7 @@ class SF2Env(gym.Env):
         # so an opponent with one state (e.g. stage-1 Guile) isn't drowned out by
         # opponents with many harvested states.
         self.state_groups = [list(self.state_files)]
+        self.group_weights = None
         if balance_opponents and len(self.state_files) > 1:
             groups: dict[str, list[str]] = {}
             for f in self.state_files:
@@ -120,6 +122,11 @@ class SF2Env(gym.Env):
                 self.raw.reset()
                 groups.setdefault(self.opponent(), []).append(f)
             self.state_groups = [groups[k] for k in sorted(groups)]
+            # Optional curriculum: sample opponents in proportion to a weight
+            # (e.g. their loss rate); unseen opponents get the largest weight.
+            if opponent_weights:
+                new_w = max(opponent_weights.values())
+                self.group_weights = [opponent_weights.get(k, new_w) for k in sorted(groups)]
         self.last_rgb = None  # full-resolution frame, for videos
 
     # ------------------------------------------------------------------ utils
@@ -148,7 +155,12 @@ class SF2Env(gym.Env):
         if seed is not None:
             self.rng.seed(seed)
         options = options or {}
-        self.state_name = options.get("state") or self.rng.choice(self.rng.choice(self.state_groups))
+        if options.get("state"):
+            self.state_name = options["state"]
+        else:
+            group = (self.rng.choices(self.state_groups, weights=self.group_weights)[0]
+                     if self.group_weights else self.rng.choice(self.state_groups))
+            self.state_name = self.rng.choice(group)
         self.raw.initial_state = self._load_state(self.state_name)
         frame, _ = self.raw.reset()
         noop = np.zeros(12, np.int8)

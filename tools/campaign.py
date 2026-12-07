@@ -172,6 +172,16 @@ def main():
             # once most opponents have start states, train on whole matches
             episode = "match" if len(opps) >= 10 else "round"
             extra = schedule(phase) + ["--episode", episode]
+            # weight opponents by the previous best model's loss rate (floor 0.15)
+            prev = os.path.join(OUT, f"phase{phase - 1}.json")
+            if os.path.exists(prev):
+                with open(prev) as f:
+                    per_opp = json.load(f)["deterministic"]["per_opponent"]
+                weights = {o: round(max(0.15, 1 - d["rate"]), 3) for o, d in per_opp.items()}
+                wpath = os.path.join(OUT, f"weights_p{phase}.json")
+                with open(wpath, "w") as f:
+                    json.dump(weights, f)
+                extra += ["--opponent-weights", wpath]
             log(f"starting phase {phase}: {steps:,} steps per run, resume={resume or 'fresh'}, {' '.join(extra)}")
             subprocess.run(["tools/pbt_phase.sh", name, str(steps), str(args.envs), resume] + extra,
                            cwd=ROOT, check=True)

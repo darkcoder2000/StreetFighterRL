@@ -103,8 +103,18 @@ def main():
     ap.add_argument("--no-specials", action="store_true")
     ap.add_argument("--color", action="store_true",
                     help="RGB observations instead of grayscale (the fighters stand out from the crowd)")
+    ap.add_argument("--opponent-weights", default=None,
+                    help="JSON file {opponent: weight} to sample opponents non-uniformly")
     ap.add_argument("--checkpoint-every", type=int, default=1_000_000)
     args = ap.parse_args()
+
+    # Background jobs (nohup ... &) start with SIGINT ignored. Make SIGINT and SIGTERM
+    # interrupt the run (installed first, so a signal during startup can't leave a
+    # half-started run hanging); during training the finally-block saves final_model.zip.
+    def _interrupt(signum, frame):
+        raise KeyboardInterrupt
+    signal.signal(signal.SIGINT, _interrupt)
+    signal.signal(signal.SIGTERM, _interrupt)
 
     run_dir = os.path.join(args.runs_dir, args.run_name)
     os.makedirs(run_dir, exist_ok=True)
@@ -117,6 +127,10 @@ def main():
 
     env_kwargs = dict(states=states, episode=args.episode, frame_skip=args.frame_skip,
                       use_specials=not args.no_specials, grayscale=not args.color)
+    if args.opponent_weights:
+        with open(args.opponent_weights) as f:
+            env_kwargs["opponent_weights"] = json.load(f)
+        print("Opponent weights:", env_kwargs["opponent_weights"])
     fns = [make_env(i, args.seed, **env_kwargs) for i in range(args.n_envs)]
     venv = SubprocVecEnv(fns) if args.n_envs > 1 else DummyVecEnv(fns)
     venv = VecMonitor(venv)
@@ -150,12 +164,6 @@ def main():
         CheckpointCallback(max(args.checkpoint_every // args.n_envs, 1), os.path.join(run_dir, "checkpoints"),
                            name_prefix="ppo_sf2"),
     ])
-    # Background jobs (nohup ... &) start with SIGINT ignored. Make SIGINT and SIGTERM
-    # interrupt training so the finally-block still saves final_model.zip.
-    def _interrupt(signum, frame):
-        raise KeyboardInterrupt
-    signal.signal(signal.SIGINT, _interrupt)
-    signal.signal(signal.SIGTERM, _interrupt)
     try:
         model.learn(total_timesteps=args.total_steps, callback=callbacks,
                     reset_num_timesteps=True, progress_bar=False)
