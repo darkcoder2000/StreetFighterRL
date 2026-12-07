@@ -20,14 +20,12 @@ Paste the prompt below into Claude Code, started in the root of this repository 
 - Runs c1–c3 used grayscale and about 45M steps. They reached only about 40% round win-rate. Over 100 rounds: random actions 29%, the trained policy sampled 45%, deterministic 59%. The policy entropy stayed near uniform (3.9 of a 4.23 maximum).
 - **Root cause, fixed in commit 5116134:** attack buttons were held across steps, and SF2 triggers attacks only on the button press, so choosing the same attack again did nothing. In a test, repeating `right+hk` dealt 0 damage before the fix and won the round 176:54 after it. `sf2rl/env.py` now releases the attack buttons on the last frame of every step.
 - Also added `train.py --color` (RGB observations). In grayscale the fighters blend into the crowd and background. `evaluate.py` and `harvest_states.py` detect color models automatically.
-- **All models trained before the fix (c1–c3, `models/demo_400k_steps.zip`) are obsolete.** Start fresh with `--color`. A fresh color run (c4) was stopped at 0.6M steps when the work moved machines; it was not kept.
+- **All models trained before the fix (c1–c3 and the old demo model) are obsolete and have been deleted.** Start fresh with `--color`. A fresh color run (c4) was stopped at 0.6M steps when the work moved machines; it was not kept.
 - Throughput on the old box: the env takes about 4,300 steps/s on 16 cores. With the GPU, training ran at about 1,800 steps/s (grayscale) and about 1,250 (color). The emulator is CPU-bound, so CPU cores set the speed.
 - PPO stats from the old runs: approx_kl was 0.03–0.07 and clip_fraction 0.3–0.4, which is high. If learning is noisy, try a larger `--batch-size` (2048–4096) or a lower `--lr`.
 
 ### Start states (curriculum)
-`states/` holds 14 start states:
-- 3 hand-made (stage01 Guile, stage02 Ken, stage03 Chun-Li).
-- 11 harvested (`stageNN_seed1_tryK.state`, stages 2–6).
+`states/` holds the 3 hand-made start states: stage01 Guile, stage02 Ken, stage03 Chun-Li. The states harvested with the old, pre-fix models were deleted. Harvest new ones once the first color run is reasonably strong.
 
 `harvest_states.py <model> --states states/ --tries 40 --seed <new seed>` plays the arcade ladder and saves a state each time a new opponent is reached. The stage number means ladder progress; the opponent order can differ between playthroughs.
 
