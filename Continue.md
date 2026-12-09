@@ -6,50 +6,65 @@ Paste the prompt below into Claude Code, started in the root of this repository 
 
 ## Prompt for Claude Code
 
-> Continue the training campaign described in `Continue.md` (section "Briefing"). Goal: a superhuman Street Fighter II agent. Don't stop until the agent meets the target. Set up the machine first, then run the training loop, using all 4 GPUs sensibly. Before you start, ask me how many CPU cores the training may use. Report progress after each phase: per-opponent win-rate and how many ladder stages it clears. When committing, author as me and don't mention Claude or similar as author or co-author.
+> Continue the training campaign described in `Continue.md` (section "Briefing"). Goal: a superhuman Street Fighter II agent. Don't stop until the agent meets the target. Set up the machine first, then resume from the phase 6 model and continue with phase 7, using all GPUs sensibly. Before you start, ask me how many CPU cores the training may use. Report progress after each phase: per-opponent win-rate and how many ladder stages it clears. When committing, author as me and don't mention Claude or similar as author or co-author.
 
 ---
 
 ## Briefing
 
 ### Goal and target
-- A PPO agent (Stable-Baselines3, `CnnPolicy`) that plays SF2' Special Champion Edition (Genesis) as Ryu.
-- **"Really good" means:** at least 90% round win-rate against every opponent (`evaluate.py --states states/`), and clearing the full 12-stage arcade ladder in at least 80% of playthroughs (`evaluate.py --episode game`). That mean the player attacks effecticly the enemy and blocks attacks from enemy successfully.
+- A PPO agent (Stable-Baselines3, `CnnPolicy`, color observations) that plays SF2' Special Champion Edition (Genesis) as Ryu.
+- **"Really good" means:** at least 90% round win-rate against every opponent (`evaluate.py --states states/`), and clearing the full 12-stage arcade ladder in at least 80% of playthroughs (`evaluate.py --episode game`). In practice, the agent attacks the opponent effectively and blocks the opponent's attacks reliably.
 
-### What has been learned so far (December 2026, Windows box, 16 CPU cores + RTX 4070)
-- Runs c1–c3 used grayscale and about 45M steps. They reached only about 40% round win-rate. Over 100 rounds: random actions 29%, the trained policy sampled 45%, deterministic 59%. The policy entropy stayed near uniform (3.9 of a 4.23 maximum).
-- **Root cause, fixed in commit 5116134:** attack buttons were held across steps, and SF2 triggers attacks only on the button press, so choosing the same attack again did nothing. In a test, repeating `right+hk` dealt 0 damage before the fix and won the round 176:54 after it. `sf2rl/env.py` now releases the attack buttons on the last frame of every step.
-- Also added `train.py --color` (RGB observations). In grayscale the fighters blend into the crowd and background. `evaluate.py` and `harvest_states.py` detect color models automatically.
-- **All models trained before the fix (c1–c3 and the old demo model) are obsolete and have been deleted.** Start fresh with `--color`. A fresh color run (c4) was stopped at 0.6M steps when the work moved machines; it was not kept.
-- Throughput on the old box: the env takes about 4,300 steps/s on 16 cores. With the GPU, training ran at about 1,800 steps/s (grayscale) and about 1,250 (color). The emulator is CPU-bound, so CPU cores set the speed.
-- PPO stats from the old runs: approx_kl was 0.03–0.07 and clip_fraction 0.3–0.4, which is high. If learning is noisy, try a larger `--batch-size` (2048–4096) or a lower `--lr`.
+### Where we are (as of 2026-12-07)
+Six phases of population-based training (PBT) ran on a Linux box with 4× RTX 3070 and 36 logical cores. Each phase trained 4 variants for 4M steps each, about 2.5–3 h per phase. The full per-phase results are in `runs/campaign/report.md` on the old machine. Summary:
+
+| Phase | best det. round win-rate | ladder mean stages | full clears |
+|---|---|---|---|
+| 1 | 45% | 0.73 | 0/48 |
+| 2 | 60% | 1.98 | 0/48 |
+| 3 | 52% | 2.77 | 0/48 |
+| 4 | 59% | 2.10 | 0/48 |
+| 5 | 47% | 2.38 | 0/48 |
+| 6 | 53% (69% over full ladder runs) | 2.83 (best: stage 10) | 0/48 |
+
+Per-opponent results for phase 6 (deterministic, start states): Sagat 6%, Blanka 18%, Balrog 28%, Dhalsim 47%, E.Honda 50%, Vega 53%, Ryu 64%, Ken 68%, Zangief 77%, Guile 79%, Chun-Li 94%. Sagat, Blanka and Balrog are the weak spots. M.Bison (stage 12) has not been reached yet, so there is no start state for him.
+
+The round win-rate measured on start states stalls around 50%, while ladder progress keeps improving slowly. **Next steps worth trying:** longer phases (8–10M steps), `--episode match` phases (already in the schedule), and more aggressive opponent weighting for Sagat, Blanka and Balrog. If approx_kl or clip_fraction stay high, use a lower `--lr` / larger `--batch-size`.
+
+### The model to continue from
+**Models are not in git** (`runs/` is gitignored). The phase 6 best model is `runs/campaign/best_p6.zip` (47 MB, color). Copy it to the same path on the new machine, e.g. `scp oldbox:~/martin/StreetFighterRL/runs/campaign/best_p6.zip runs/campaign/`. Without it, training has to start from scratch (phase 1, no `--resume`).
+
+### Tooling
+- `tools/campaign.py --phase N --resume <model> --deadline <ISO time>` is the PBT orchestrator. Each phase it runs `tools/pbt_phase.sh` (4 variants, one per GPU), evaluates every variant in parallel (`tools/eval_parallel.py`), keeps the best, runs full ladder runs, harvests new start states, and writes opponent weights (`runs/campaign/weights_pN.json`, `train.py --opponent-weights`) so that opponents with a higher loss rate are sampled more often. Then it starts the next phase from the best model. It stops when the target is met or when the deadline leaves no time for another phase. It appends to `runs/campaign/report.md` and `campaign.log`.
+- Continue with: `nohup uv run tools/campaign.py --phase 7 --resume runs/campaign/best_p6.zip --deadline <ISO time> > runs/campaign.out 2>&1 &`
+- **Machine-specific values; adjust them to the new box:**
+  - `tools/pbt_phase.sh` pins each run with `taskset` to 3 physical cores plus their hyperthreads, assuming 18 physical / 36 logical cores (`cpus=...`, `18+3*g`). It also assumes 4 GPUs (`for g in 0 1 2 3`).
+  - `tools/campaign.py`: `--envs` (default 12 per run), `--cpus` (default `0-11,18-29`, used for eval/harvest), and `STEPS_PER_HOUR = 1.6e6`, which is used to decide whether another phase still fits before the deadline. Measure the speed on the new box and update it.
+  - `tools/eval_parallel.py --cpus 0-23 --shards 24`.
+- Single runs are still possible by hand: `PYTHONUNBUFFERED=1 uv run train.py --states states/ --color --resume <model> ...`, then `evaluate.py <model> --states states/ --episodes 200 --deterministic` and `--episode game --episodes 20`.
 
 ### Start states (curriculum)
-`states/` holds the 3 hand-made start states: stage01 Guile, stage02 Ken, stage03 Chun-Li. The states harvested with the old, pre-fix models were deleted. Harvest new ones once the first color run is reasonably strong.
-
-`harvest_states.py <model> --states states/ --tries 40 --seed <new seed>` plays the arcade ladder and saves a state each time a new opponent is reached. The stage number means ladder progress; the opponent order can differ between playthroughs.
-
-### The loop
-1. Train: `PYTHONUNBUFFERED=1 uv run train.py --states states/ --color --n-envs <N> --total-steps 50000000 --lr 2.5e-4 --lr-end 5e-5 --clip 0.15 --clip-end 0.05 --run-name <name>`. Outputs go to `runs/<name>/` (gitignored): `final_model.zip`, `best_model.zip`, `checkpoints/`, `tb/`.
-2. Evaluate: `uv run evaluate.py runs/<name>/final_model.zip --states states/ --episodes 200`, both with and without `--deterministic`. Deterministic played clearly better before. Compare against `random`, which wins about 29%. Then run full ladder runs with `--episode game --episodes 20`.
-3. Harvest new states with the new model, as above.
-4. Continue training with `--resume runs/<name>/final_model.zip` on the enlarged `states/` (`--color` must match the model). Once the ladder is mostly covered, add phases with `--episode match`.
-5. Commit new `states/*.state` files; they are small. Don't commit models or `runs/`.
-
-### Using 4 GPUs
-SB3 PPO trains on one GPU per process, and the emulator is CPU-bound. Sensible options:
-- **Recommended:** run 4 independent runs at once, one per GPU (`CUDA_VISIBLE_DEVICES=0..3`, `--device cuda`), with `--n-envs` ≈ the allowed cores / 4 each. Use them as variants: different seeds, `--batch-size`, `--ent-coef`, `--gamma`. Every few million steps, keep the best (deterministic eval) and resume the others from it. This is a simple population-based training.
-- Alternatively, run one big run with many envs. That only pays off with a lot of CPU cores, since one GPU is not the bottleneck.
+`states/` holds 27 start states covering 11 of the 12 opponents (all except M.Bison): the 3 hand-made ones (stage01 Guile, stage02 Ken, stage03 Chun-Li) plus states harvested in phases 1–5. `states_bonus/` holds a bonus-stage state; bonus stages are detected and skipped. File names are `stageNN_seedS_tryT.state`. The stage number means ladder progress; the opponent order can differ between playthroughs, so the campaign identifies opponents from RAM and balances sampling per opponent. Commit new `states/*.state` files; they are small. Don't commit models or `runs/`.
 
 ### Machine setup (Ubuntu)
 ```bash
 curl -LsSf https://astral.sh/uv/install.sh | sh      # if uv is missing
 uv sync                                              # Linux: stable-retro and CUDA torch from PyPI
 uv run python -m stable_retro.import roms            # the ROM is in roms/
-uv run python -c "import torch; print(torch.cuda.device_count())"   # expect 4
+uv run python -c "import torch; print(torch.cuda.device_count(), torch.zeros(1).cuda())"
 ```
-Run training in the background (nohup or tmux) and log to `runs/<name>.log`. Use `PYTHONUNBUFFERED=1`; otherwise the log stays empty.
+**Torch vs. NVIDIA driver:** `uv.lock` pins torch 2.15 (CUDA 13), which needs a recent driver. On the old box (driver 570, CUDA 12.8) it fails with `libtorch_nvshmem.so: undefined symbol`. In that case, install a matching build into the venv:
+```bash
+uv pip install --python .venv/bin/python "torch==2.11.0+cu128" --index-url https://download.pytorch.org/whl/cu128
+```
+After that, **set `UV_NO_SYNC=1` for every `uv run`** (e.g. `export UV_NO_SYNC=1`). Otherwise `uv run` silently re-syncs to the locked torch and breaks CUDA again. `pbt_phase.sh` already sets it.
+
+Run training in the background (nohup or tmux). Use `PYTHONUNBUFFERED=1`; otherwise the log stays empty.
 
 ### Pitfalls already hit
-- Loading a model that was saved under another Python version can crash when unpickling the lr/clip schedules. `evaluate.py` and `harvest_states.py` pass `custom_objects` for this. `train.py --resume` replaces them too.
-- The win-rate in the training log uses sampled actions, so it understates deterministic play.
+- Attack buttons must be released on the last frame of every step (`sf2rl/env.py`). SF2 triggers attacks only on the press. This was the big fix in commit 5116134; all models before it were useless.
+- Grayscale makes the fighters blend into the background, so always use `--color`. `evaluate.py` and `harvest_states.py` detect color models automatically; `--resume` must match.
+- Loading a model saved under another Python version can crash when unpickling the lr/clip schedules. `evaluate.py` and `harvest_states.py` pass `custom_objects`; `train.py --resume` replaces them too.
+- The win-rate in the training log uses sampled actions; deterministic play is usually better, and that is what the campaign selects on.
+- PPO stats were high (approx_kl 0.03–0.07, clip_fraction 0.3–0.4). The current variants use `--batch-size` 1024–4096 and `--n-steps 1024`.
