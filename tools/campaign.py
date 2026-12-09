@@ -2,7 +2,8 @@
 keep the best, harvest new start states with it, resume all variants from it.
 
 usage: python tools/campaign.py --phase 1 [--resume model.zip] --deadline 2026-12-07T07:00
-       [--steps 4000000] [--envs 12] [--cpus 0-11,18-29]
+       [--steps 4000000] [--envs 12] [--cpus 0-5,8-13]
+The variant/CPU/GPU layout of the training runs is set in tools/pbt_phase.sh (PBT_* variables).
 If runs/<phase-name>{a,b,c,d} are already training, it waits for them first.
 Writes runs/campaign/report.md (one block per phase) and phaseN.json.
 Stops when the target is met, or when there is no time left for a useful phase.
@@ -23,8 +24,8 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PY = sys.executable
 OUT = os.path.join(ROOT, "runs", "campaign")
-STEPS_PER_HOUR = 1.6e6          # per run, measured with 12 envs on 6 logical cores
-EVAL_HOURS = 0.75               # evaluation + harvest between phases (upper estimate)
+STEPS_PER_HOUR = 1.4e6          # per run, measured: 2 runs x 12 envs on 6 threads each, 1 RTX 4090, Xeon E5-2650 v2
+EVAL_HOURS = 1.25               # evaluation + harvest between phases (upper estimate, 12 slow cores)
 TARGET_OPP, TARGET_LADDER = 0.90, 0.80
 
 
@@ -152,7 +153,7 @@ def main():
     ap.add_argument("--deadline", required=True, help="ISO time when GPUs must be free")
     ap.add_argument("--steps", type=int, default=4_000_000)
     ap.add_argument("--envs", type=int, default=12)
-    ap.add_argument("--cpus", default="0-11,18-29", help="cores for eval/harvest (training's 24)")
+    ap.add_argument("--cpus", default="0-5,8-13", help="cores for eval/harvest (the training cores)")
     args = ap.parse_args()
     os.makedirs(OUT, exist_ok=True)
     deadline = dt.datetime.fromisoformat(args.deadline)
@@ -161,7 +162,7 @@ def main():
     phase, resume = args.phase, args.resume
     while True:
         name = f"p{phase}"
-        if not trainer_pids(name) and not os.path.exists(os.path.join(ROOT, "runs", f"{name}a")):
+        if not trainer_pids(name) and not glob.glob(os.path.join(ROOT, "runs", f"{name}[abcd]")):
             hours_left = (stop_at - dt.datetime.now()).total_seconds() / 3600 - EVAL_HOURS
             steps = int(min(args.steps, hours_left * STEPS_PER_HOUR) // 100_000 * 100_000)
             if steps < 1_000_000:
@@ -172,12 +173,13 @@ def main():
             # once most opponents have start states, train on whole matches
             episode = "match" if len(opps) >= 10 else "round"
             extra = schedule(phase) + ["--episode", episode]
-            # weight opponents by the previous best model's loss rate (floor 0.15)
+            # weight opponents by the previous best model's loss rate ((1 - rate)^1.5, floor 0.1)
             prev = os.path.join(OUT, f"phase{phase - 1}.json")
             if os.path.exists(prev):
                 with open(prev) as f:
                     per_opp = json.load(f)["deterministic"]["per_opponent"]
-                weights = {o: round(max(0.15, 1 - d["rate"]), 3) for o, d in per_opp.items()}
+                # superlinear in the loss rate, so the weak opponents dominate the sampling
+                weights = {o: round(max(0.1, (1 - d["rate"]) ** 1.5), 3) for o, d in per_opp.items()}
                 wpath = os.path.join(OUT, f"weights_p{phase}.json")
                 with open(wpath, "w") as f:
                     json.dump(weights, f)

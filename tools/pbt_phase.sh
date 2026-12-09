@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
-# One phase of simple population-based training: 4 variants, one per GPU.
+# One phase of simple population-based training: one variant per CPU set, spread over the GPUs.
 # usage: tools/pbt_phase.sh <phase-name> <steps> <envs-per-run> [resume.zip] [extra train.py args...]
+# Machine layout (environment, defaults fit a 1-GPU box with 6 physical cores / 12 threads for training):
+#   PBT_CPUSETS  semicolon-separated taskset CPU lists, one per variant ("0-2,8-10;3-5,11-13")
+#                old 4-GPU, 36-thread box: "0-2,18-20;3-5,21-23;6-8,24-26;9-11,27-29"
+#   PBT_VARIANTS which variants to run, by index into the list below ("1 3")
+#   PBT_GPUS     number of GPUs; variant k runs on GPU k % PBT_GPUS (default: nvidia-smi count)
 # Set UV_NO_SYNC so uv keeps a locally installed torch (e.g. a cu128 build for older drivers).
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -16,13 +21,15 @@ variants=(
   "--seed 14 --batch-size 4096 --ent-coef 0.005  --gamma 0.95"
 )
 names=(a b c d)
-for g in 0 1 2 3; do
-  name="${phase}${names[$g]}"
-  # 24 logical cores: each run gets 3 physical cores + their hyperthread siblings
-  cpus="$((3*g))-$((3*g+2)),$((18+3*g))-$((18+3*g+2))"
-  UV_NO_SYNC=1 CUDA_VISIBLE_DEVICES=$g PYTHONUNBUFFERED=1 nohup taskset -c "$cpus" uv run train.py \
+IFS=';' read -r -a cpusets <<< "${PBT_CPUSETS:-0-2,8-10;3-5,11-13}"
+read -r -a pick <<< "${PBT_VARIANTS:-1 3}"
+ngpu=${PBT_GPUS:-$(nvidia-smi -L | wc -l)}
+for k in "${!cpusets[@]}"; do
+  v=${pick[$k]}; g=$((k % ngpu))
+  name="${phase}${names[$v]}"
+  UV_NO_SYNC=1 CUDA_VISIBLE_DEVICES=$g PYTHONUNBUFFERED=1 nohup taskset -c "${cpusets[$k]}" uv run train.py \
     --states states/ --color --device cuda --n-envs "$nenv" --n-steps 1024 \
-    --total-steps "$steps" --run-name "$name" ${variants[$g]} "${res[@]}" "$@" \
+    --total-steps "$steps" --run-name "$name" ${variants[$v]} "${res[@]}" "$@" \
     > "runs/${name}.log" 2>&1 &
-  echo "started $name on GPU $g (pid $!)"
+  echo "started $name on GPU $g, cpus ${cpusets[$k]} (pid $!)"
 done
