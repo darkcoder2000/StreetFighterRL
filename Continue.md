@@ -33,7 +33,13 @@ Per-opponent results for phase 6 (deterministic, start states): Sagat 6%, Blanka
 The round win-rate measured on start states stalls around 50%, while ladder progress keeps improving slowly. **Next steps worth trying:** longer phases (8–10M steps), `--episode match` phases (already in the schedule), and more aggressive opponent weighting for Sagat, Blanka and Balrog. If approx_kl or clip_fraction stay high, use a lower `--lr` / larger `--batch-size`.
 
 ### The model to continue from
-**Models are not in git** (`runs/` is gitignored). The phase 6 best model is `runs/campaign/best_p6.zip` (47 MB, color). Copy it to the same path on the new machine, e.g. `scp oldbox:~/martin/StreetFighterRL/runs/campaign/best_p6.zip runs/campaign/`. Without it, training has to start from scratch (phase 1, no `--resume`).
+**Models are not in git** (`runs/` is gitignored). The phase 6 best model is `runs/campaign/best_p6.zip` (47 MB, color). It is attached to the GitHub release [`model-p6`](https://github.com/darkcoder2000/StreetFighterRL/releases/tag/model-p6). Download it to the same path on the new machine:
+```bash
+mkdir -p runs/campaign
+gh release download model-p6 -p best_p6.zip -D runs/campaign/
+sha256sum runs/campaign/best_p6.zip   # aa6277b4a3f24ae436864c4f104d3e78aeb3c28eb5d90f9bba9143dd6b69b6f6
+```
+(Without `gh`: `curl -L -o runs/campaign/best_p6.zip https://github.com/darkcoder2000/StreetFighterRL/releases/download/model-p6/best_p6.zip`.) Attach future milestone models the same way, as `model-pN` releases with `--latest=false`, so the stable-retro wheel release stays "Latest".
 
 ### Tooling
 - `tools/campaign.py --phase N --resume <model> --deadline <ISO time>` is the PBT orchestrator. Each phase it runs `tools/pbt_phase.sh` (4 variants, one per GPU), evaluates every variant in parallel (`tools/eval_parallel.py`), keeps the best, runs full ladder runs, harvests new start states, and writes opponent weights (`runs/campaign/weights_pN.json`, `train.py --opponent-weights`) so that opponents with a higher loss rate are sampled more often. Then it starts the next phase from the best model. It stops when the target is met or when the deadline leaves no time for another phase. It appends to `runs/campaign/report.md` and `campaign.log`.
