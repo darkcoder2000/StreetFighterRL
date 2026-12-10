@@ -98,7 +98,7 @@ def opponent_of(state):
     return _classifier.opponent()
 
 
-def harvest(model, cpus, phase, per_opp_cap=3, tries=6):
+def harvest(model, cpus, phase, per_opp_cap=6, tries=6):
     """Play the ladder from every start state in parallel; add states for thinly covered opponents."""
     cpu_list = parse_cpus(cpus)
     tmp = tempfile.mkdtemp(prefix="harvest_")
@@ -196,7 +196,7 @@ def main():
         for v in "abcd":
             m = os.path.join(ROOT, "runs", f"{name}{v}", "final_model.zip")
             if os.path.exists(m):
-                results[v] = evaluate(m, args.cpus)
+                results[v] = evaluate(m, args.cpus, episodes=384)  # ~17 rounds/opponent was too noisy
         def score(r):
             rates = [o["rate"] for o in r["per_opponent"].values()]
             return r["round_win_rate"] + 0.5 * min(rates)
