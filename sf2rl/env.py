@@ -78,6 +78,7 @@ class SF2Env(gym.Env):
         random_noops: int = 30,
         win_bonus: float = 1.0,
         damage_taken_weight: float = 1.0,
+        distance_penalty: float = 0.0,   # per step, times (|dx| - 80 px) / 256 when farther apart
         max_episode_steps: int | None = None,
         seed: int | None = None,
         balance_opponents: bool = True,
@@ -95,6 +96,7 @@ class SF2Env(gym.Env):
         self.random_noops = random_noops
         self.win_bonus = win_bonus
         self.damage_taken_weight = damage_taken_weight
+        self.distance_penalty = distance_penalty
         if max_episode_steps is None:
             max_episode_steps = {"round": 3000, "match": 9000, "game": 200_000}[episode]
         self.max_episode_steps = max_episode_steps
@@ -191,6 +193,12 @@ class SF2Env(gym.Env):
     def is_bonus_stage(self) -> bool:
         return int(self.raw.get_ram()[STAGE_ADDR]) >= 12
 
+    def positions(self) -> tuple[int, int, int, int]:
+        """(p1 x, p1 y, p2 x, p2 y) in pixels; y is 192 on the ground and smaller in the air."""
+        r = self.raw.get_ram()
+        w = lambda a: int(r[a]) | int(r[a + 1]) << 8  # stable-retro stores 68k words byte-swapped
+        return w(P1_X), w(P1_Y), w(P2_X), w(P2_Y)
+
     def opponent(self) -> str:
         if self.is_bonus_stage():
             return "Bonus"
@@ -258,6 +266,11 @@ class SF2Env(gym.Env):
             if terminated:
                 break
 
+        if self.distance_penalty and not terminated:
+            far = abs(self.positions()[2] - self.positions()[0]) - CLOSE_RANGE
+            if far > 0:
+                reward -= self.distance_penalty * far / 256
+
         self.steps += 1
         truncated = (not terminated) and self.steps >= self.max_episode_steps
         frame = np.maximum(frames[-1], frames[-2]) if len(frames) > 1 else frames[-1]
@@ -275,6 +288,9 @@ class SF2Env(gym.Env):
 # On bonus stages it keeps the previous opponent, so check the stage id (0xFF96AA):
 # the fighters' home stages are 0-11, bonus stages are >= 12.
 OPPONENT_ADDR = 0x845A
+# Fighter structs: P1 at 0xFF8000, P2 at 0xFF8280 (health at +0x42, x at +0x06, y at +0x0A).
+P1_X, P1_Y, P2_X, P2_Y = 0x8006, 0x800A, 0x8286, 0x828A
+CLOSE_RANGE = 80  # pixels; no distance penalty within this range
 STAGE_ADDR = 0x96AA
 CHARACTERS = ["Ryu", "E.Honda", "Blanka", "Guile", "Ken", "Chun-Li",
               "Zangief", "Dhalsim", "M.Bison", "Sagat", "Balrog", "Vega"]

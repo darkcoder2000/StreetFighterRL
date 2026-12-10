@@ -105,6 +105,10 @@ def main():
                     help="RGB observations instead of grayscale (the fighters stand out from the crowd)")
     ap.add_argument("--opponent-weights", default=None,
                     help="JSON file {opponent: weight} to sample opponents non-uniformly")
+    ap.add_argument("--damage-taken-weight", type=float, default=1.0,
+                    help="reward weight of damage taken relative to damage dealt (<1 = more aggressive)")
+    ap.add_argument("--distance-penalty", type=float, default=0.0,
+                    help="per-step penalty for standing far from the opponent (see SF2Env)")
     ap.add_argument("--checkpoint-every", type=int, default=1_000_000)
     args = ap.parse_args()
 
@@ -126,7 +130,8 @@ def main():
         json.dump({**vars(args), "states": states}, f, indent=2)
 
     env_kwargs = dict(states=states, episode=args.episode, frame_skip=args.frame_skip,
-                      use_specials=not args.no_specials, grayscale=not args.color)
+                      use_specials=not args.no_specials, grayscale=not args.color,
+                      damage_taken_weight=args.damage_taken_weight, distance_penalty=args.distance_penalty)
     if args.opponent_weights:
         with open(args.opponent_weights) as f:
             env_kwargs["opponent_weights"] = json.load(f)
