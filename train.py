@@ -129,14 +129,14 @@ def main():
     print(f"Training on {len(states)} start state(s):")
     for s in states:
         print("   ", s)
-    with open(os.path.join(run_dir, "config.json"), "w") as f:
-        json.dump({**vars(args), "states": states}, f, indent=2)
-
     if args.resume and not args.vector_obs:
         from gymnasium import spaces
         from stable_baselines3.common.save_util import load_from_zip_file
         saved, _, _ = load_from_zip_file(args.resume, device="cpu", load_data=True, print_system_info=False)
         args.vector_obs = isinstance(saved["observation_space"], spaces.Dict)
+    with open(os.path.join(run_dir, "config.json"), "w") as f:
+        json.dump({**vars(args), "states": states}, f, indent=2)
+
     env_kwargs = dict(states=states, vector_obs=args.vector_obs, episode=args.episode, frame_skip=args.frame_skip,
                       use_specials=not args.no_specials, grayscale=not args.color,
                       damage_taken_weight=args.damage_taken_weight, distance_penalty=args.distance_penalty)
