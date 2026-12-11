@@ -83,6 +83,7 @@ class SF2Env(gym.Env):
         seed: int | None = None,
         balance_opponents: bool = True,
         opponent_weights: dict[str, float] | None = None,
+        vector_obs: bool = False,        # Dict obs {"image", "vec"} with RAM features (see _vec)
     ):
         super().__init__()
         assert episode in ("round", "match", "game")
@@ -105,7 +106,14 @@ class SF2Env(gym.Env):
         self.action_names, self.macros = build_action_table(use_specials)
         self.action_space = gym.spaces.Discrete(len(self.macros))
         ch = 1 if grayscale else 3
-        self.observation_space = gym.spaces.Box(0, 255, (self.obs_h, self.obs_w, ch), np.uint8)
+        self.vector_obs = vector_obs
+        image_space = gym.spaces.Box(0, 255, (self.obs_h, self.obs_w, ch), np.uint8)
+        if vector_obs:
+            self.observation_space = gym.spaces.Dict({
+                "image": image_space,
+                "vec": gym.spaces.Box(-4.0, 4.0, (VEC_DIM,), np.float32)})
+        else:
+            self.observation_space = image_space
 
         self.raw = retro.make(
             GAME,
@@ -145,12 +153,29 @@ class SF2Env(gym.Env):
     def _ram(self) -> dict:
         return self.raw.data.lookup_all()
 
-    def _preprocess(self, frame: np.ndarray) -> np.ndarray:
+    def _preprocess(self, frame: np.ndarray):
         if self.grayscale:
             img = cv2.cvtColor(frame, cv2.COLOR_RGB2GRAY)
-            img = cv2.resize(img, (self.obs_w, self.obs_h), interpolation=cv2.INTER_AREA)
-            return img[:, :, None]
-        return cv2.resize(frame, (self.obs_w, self.obs_h), interpolation=cv2.INTER_AREA)
+            img = cv2.resize(img, (self.obs_w, self.obs_h), interpolation=cv2.INTER_AREA)[:, :, None]
+        else:
+            img = cv2.resize(frame, (self.obs_w, self.obs_h), interpolation=cv2.INTER_AREA)
+        if self.vector_obs:
+            return {"image": img, "vec": self._vec()}
+        return img
+
+    def _vec(self) -> np.ndarray:
+        """Positions, distance, health and the opponent's identity (one-hot), roughly in [-1, 1]."""
+        p1x, p1y, p2x, p2y = self.positions()
+        r = self.raw.get_ram()
+        hp = lambda a: (int(r[a]) | int(r[a + 1]) << 8) - (65536 if r[a + 1] >= 128 else 0)
+        v = np.zeros(VEC_DIM, np.float32)
+        v[:7] = (p1x / 400, p2x / 400, (p2x - p1x) / 256, p1y / 192, p2y / 192,
+                 hp(P1_HEALTH) / MAX_HEALTH, hp(P2_HEALTH) / MAX_HEALTH)
+        if not self.is_bonus_stage():
+            cid = int(r[OPPONENT_ADDR])
+            if cid < len(CHARACTERS):
+                v[7 + cid] = 1.0
+        return np.clip(v, -4.0, 4.0)
 
     # -------------------------------------------------------------- gym api
     def reset(self, seed=None, options=None):
@@ -291,6 +316,18 @@ OPPONENT_ADDR = 0x845A
 # Fighter structs: P1 at 0xFF8000, P2 at 0xFF8280 (health at +0x42, x at +0x06, y at +0x0A).
 P1_X, P1_Y, P2_X, P2_Y = 0x8006, 0x800A, 0x8286, 0x828A
 CLOSE_RANGE = 80  # pixels; no distance penalty within this range
+P1_HEALTH, P2_HEALTH = 0x8042, 0x82C2
+VEC_DIM = 7 + 12  # positions/distance/health + opponent one-hot
+
+
+def obs_options_for(model) -> dict:
+    """SF2Env kwargs (grayscale, vector_obs) matching a loaded SB3 model's observation space."""
+    space = model.observation_space
+    vector_obs = isinstance(space, gym.spaces.Dict)
+    img = space["image"] if vector_obs else space
+    # 4 stacked frames: 3 channels each for color; SB3 may store images channel-first.
+    color = 12 in (img.shape[0], img.shape[-1])
+    return {"grayscale": not color, "vector_obs": vector_obs}
 STAGE_ADDR = 0x96AA
 CHARACTERS = ["Ryu", "E.Honda", "Blanka", "Guile", "Ken", "Chun-Li",
               "Zangief", "Dhalsim", "M.Bison", "Sagat", "Balrog", "Vega"]

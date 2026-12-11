@@ -21,7 +21,7 @@ import numpy as np
 from stable_baselines3 import PPO
 from stable_baselines3.common.vec_env import DummyVecEnv, VecFrameStack
 
-from sf2rl.env import SF2Env, find_states
+from sf2rl.env import SF2Env, find_states, obs_options_for
 
 
 def main():
@@ -45,13 +45,12 @@ def main():
     # so replace them.
     custom_objects = {"learning_rate": 0.0, "lr_schedule": lambda _: 0.0, "clip_range": lambda _: 0.0}
     model = None if args.model == "random" else PPO.load(args.model, device="cpu", custom_objects=custom_objects)
-    # Color models see 3 channels per stacked frame, grayscale models 1.
-    # SB3 stores image spaces channel-first, so check both ends of the shape.
-    color = model is not None and 3 * args.frame_stack in (model.observation_space.shape[0], model.observation_space.shape[-1])
+    # Color or grayscale, with or without the RAM feature vector: read it off the model.
+    obs_opts = obs_options_for(model) if model is not None else {"grayscale": True}
 
     states = find_states(args.states)
     env = SF2Env(states=states, episode=args.episode, use_specials=not args.no_specials, seed=args.seed,
-                 grayscale=not color)
+                 **obs_opts)
     raw_env = env
     venv = VecFrameStack(DummyVecEnv([lambda: env]), args.frame_stack, channels_order="last")
 

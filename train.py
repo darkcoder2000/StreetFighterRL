@@ -105,6 +105,9 @@ def main():
                     help="RGB observations instead of grayscale (the fighters stand out from the crowd)")
     ap.add_argument("--opponent-weights", default=None,
                     help="JSON file {opponent: weight} to sample opponents non-uniformly")
+    ap.add_argument("--vector-obs", action="store_true",
+                    help="add RAM features (positions, health, opponent id) to the observation; "
+                         "automatic when --resume points to such a model (tools/expand_model.py)")
     ap.add_argument("--damage-taken-weight", type=float, default=1.0,
                     help="reward weight of damage taken relative to damage dealt (<1 = more aggressive)")
     ap.add_argument("--distance-penalty", type=float, default=0.0,
@@ -129,7 +132,12 @@ def main():
     with open(os.path.join(run_dir, "config.json"), "w") as f:
         json.dump({**vars(args), "states": states}, f, indent=2)
 
-    env_kwargs = dict(states=states, episode=args.episode, frame_skip=args.frame_skip,
+    if args.resume and not args.vector_obs:
+        from gymnasium import spaces
+        from stable_baselines3.common.save_util import load_from_zip_file
+        saved, _, _ = load_from_zip_file(args.resume, device="cpu", load_data=True, print_system_info=False)
+        args.vector_obs = isinstance(saved["observation_space"], spaces.Dict)
+    env_kwargs = dict(states=states, vector_obs=args.vector_obs, episode=args.episode, frame_skip=args.frame_skip,
                       use_specials=not args.no_specials, grayscale=not args.color,
                       damage_taken_weight=args.damage_taken_weight, distance_penalty=args.distance_penalty)
     if args.opponent_weights:
@@ -154,7 +162,10 @@ def main():
         model.tensorboard_log = os.path.join(run_dir, "tb")
     else:
         model = PPO(
-            "CnnPolicy", venv,
+            "MultiInputPolicy" if args.vector_obs else "CnnPolicy", venv,
+            # MultiInputPolicy defaults to 64-64 MLP heads; keep the CnnPolicy layout (linear heads)
+            policy_kwargs={"net_arch": [], "features_extractor_kwargs": {"cnn_output_dim": 512}}
+            if args.vector_obs else None,
             learning_rate=linear(args.lr, args.lr_end),
             clip_range=linear(args.clip, args.clip_end),
             n_steps=args.n_steps, batch_size=args.batch_size, n_epochs=args.n_epochs,

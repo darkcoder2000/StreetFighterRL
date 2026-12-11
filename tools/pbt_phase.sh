@@ -17,12 +17,12 @@ res=(); [ -n "$resume" ] && res=(--resume "$resume")
 # Phases 4-8 plateaued at lr 5e-5 (training win-rate flat over 8M steps), so b and d
 # now also explore the learning rate. From phase 11 they also reward aggression: the phase 9
 # model turtled (47% crouch + sweep) and lost to zoning, so b and d count damage taken half,
-# and d also penalises staying far from the opponent. Variant args come last and override the phase defaults.
+# d also had a distance penalty in phases 11-12; it lost both times and was dropped. Variant args come last and override the phase defaults.
 variants=(
   "--seed 11 --batch-size 1024 --ent-coef 0.01   --gamma 0.95"
   "--seed 12 --batch-size 2048 --ent-coef 0.0075 --gamma 0.95 --lr 1e-4 --lr-end 4e-5 --damage-taken-weight 0.5"
   "--seed 13 --batch-size 3072 --ent-coef 0.005  --gamma 0.95"
-  "--seed 14 --batch-size 4096 --ent-coef 0.005  --gamma 0.95 --lr 2.5e-4 --lr-end 1e-4 --clip 0.15 --clip-end 0.075 --damage-taken-weight 0.5 --distance-penalty 0.002"
+  "--seed 14 --batch-size 4096 --ent-coef 0.005  --gamma 0.95 --lr 2.5e-4 --lr-end 1e-4 --clip 0.15 --clip-end 0.075 --damage-taken-weight 0.5"
 )
 names=(a b c d)
 IFS=';' read -r -a cpusets <<< "${PBT_CPUSETS:-0-2,8-10;3-5,11-13}"

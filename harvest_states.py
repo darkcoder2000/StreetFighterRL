@@ -21,7 +21,7 @@ import numpy as np
 from stable_baselines3 import PPO
 from stable_baselines3.common.vec_env import DummyVecEnv, VecFrameStack
 
-from sf2rl.env import SF2Env, find_states, MAX_HEALTH
+from sf2rl.env import SF2Env, find_states, obs_options_for, MAX_HEALTH
 
 
 def main():
@@ -38,8 +38,8 @@ def main():
     # Schedules are only needed for training; unpickling them across Python versions can crash.
     custom_objects = {"learning_rate": 0.0, "lr_schedule": lambda _: 0.0, "clip_range": lambda _: 0.0}
     model = None if args.model == "random" else PPO.load(args.model, device="cpu", custom_objects=custom_objects)
-    color = model is not None and 12 in (model.observation_space.shape[0], model.observation_space.shape[-1])  # 4 stacked RGB frames (SB3 may store channel-first)
-    env = SF2Env(states=find_states(args.states), episode="game", seed=args.seed, grayscale=not color)
+    obs_opts = obs_options_for(model) if model is not None else {"grayscale": True}
+    env = SF2Env(states=find_states(args.states), episode="game", seed=args.seed, **obs_opts)
     venv = VecFrameStack(DummyVecEnv([lambda: env]), 4, channels_order="last")
 
     def count(stage):
