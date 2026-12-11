@@ -18,11 +18,13 @@ res=(); [ -n "$resume" ] && res=(--resume "$resume")
 # now also explore the learning rate. From phase 11 they also reward aggression: the phase 9
 # model turtled (47% crouch + sweep) and lost to zoning, so b and d count damage taken half,
 # d also had a distance penalty in phases 11-12; it lost both times and was dropped. Variant args come last and override the phase defaults.
+# Phase 13 entropy was still 2.5-3.4 nats (max 4.2): the sampled policy was close to random,
+# so from phase 14 b and d use a much smaller entropy bonus.
 variants=(
   "--seed 11 --batch-size 1024 --ent-coef 0.01   --gamma 0.95"
-  "--seed 12 --batch-size 2048 --ent-coef 0.0075 --gamma 0.95 --lr 1e-4 --lr-end 4e-5 --damage-taken-weight 0.5"
+  "--seed 12 --batch-size 2048 --ent-coef 0.002  --gamma 0.95 --lr 1e-4 --lr-end 4e-5 --damage-taken-weight 0.5"
   "--seed 13 --batch-size 3072 --ent-coef 0.005  --gamma 0.95"
-  "--seed 14 --batch-size 4096 --ent-coef 0.005  --gamma 0.95 --lr 2.5e-4 --lr-end 1e-4 --clip 0.15 --clip-end 0.075 --damage-taken-weight 0.5"
+  "--seed 14 --batch-size 4096 --ent-coef 0.0005 --gamma 0.95 --lr 2.5e-4 --lr-end 1e-4 --clip 0.15 --clip-end 0.075 --damage-taken-weight 0.5"
 )
 names=(a b c d)
 IFS=';' read -r -a cpusets <<< "${PBT_CPUSETS:-0-2,8-10;3-5,11-13}"
