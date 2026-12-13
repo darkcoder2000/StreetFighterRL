@@ -177,9 +177,20 @@ def main():
             prev = os.path.join(OUT, f"phase{phase - 1}.json")
             if os.path.exists(prev):
                 with open(prev) as f:
-                    per_opp = json.load(f)["deterministic"]["per_opponent"]
+                    prev_rep = json.load(f)
+                per_opp = prev_rep["deterministic"]["per_opponent"]
                 # superlinear in the loss rate, so the weak opponents dominate the sampling
-                weights = {o: round(max(0.1, (1 - d["rate"]) ** 1.5), 3) for o, d in per_opp.items()}
+                start_w = {o: max(0.1, (1 - d["rate"]) ** 1.5) for o, d in per_opp.items()}
+                # Blend in each opponent's share of the rounds lost on the ladder: an early
+                # opponent (Ken at stage 2) ends most runs even at a middling start-state rate.
+                ladder_opp = prev_rep.get("ladder", {}).get("per_opponent", {})
+                lost = {o: d["rounds"] - d["wins"] for o, d in ladder_opp.items()}
+                total_w, total_lost = sum(start_w.values()), sum(lost.values())
+                if total_lost >= 30:
+                    weights = {o: round(max(0.02, 0.5 * w / total_w + 0.5 * lost.get(o, 0) / total_lost), 3)
+                               for o, w in start_w.items()}
+                else:
+                    weights = {o: round(w, 3) for o, w in start_w.items()}
                 wpath = os.path.join(OUT, f"weights_p{phase}.json")
                 with open(wpath, "w") as f:
                     json.dump(weights, f)
