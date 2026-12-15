@@ -100,6 +100,16 @@ def opponent_of(state):
 
 def harvest(model, cpus, phase, per_opp_cap=6, tries=6):
     """Play the ladder from every start state in parallel; add states for thinly covered opponents."""
+    sdir = os.path.join(ROOT, "states")
+    have = {}
+    for f in os.listdir(sdir):
+        if f.endswith(".state"):
+            o = opponent_of(os.path.join(sdir, f))
+            have[o] = have.get(o, 0) + 1
+    # Guile is always the first ladder opponent, so the harvest never yields Guile states
+    if len(have) >= 12 and all(n >= per_opp_cap for o, n in have.items() if o != "Guile"):
+        log(f"harvest: skipped, every reachable opponent has {per_opp_cap} states")
+        return [], have
     cpu_list = parse_cpus(cpus)
     tmp = tempfile.mkdtemp(prefix="harvest_")
     procs = []
@@ -113,7 +123,6 @@ def harvest(model, cpus, phase, per_opp_cap=6, tries=6):
             env={**os.environ, "CUDA_VISIBLE_DEVICES": "", "OMP_NUM_THREADS": "1"}))
     for p in procs:
         p.wait()
-    sdir = os.path.join(ROOT, "states")
     have = {}
     for f in os.listdir(sdir):
         if f.endswith(".state"):
