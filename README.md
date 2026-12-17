@@ -2,6 +2,35 @@
 
 A PPO agent (Stable-Baselines3) that learns to play **Street Fighter II' Special Champion Edition (Sega Genesis)** as Ryu, using [stable-retro](https://github.com/Farama-Foundation/stable-retro).
 
+<!-- current-model:begin -->
+## Current model: phase 31
+
+[![The agent playing the arcade ladder](docs/gameplay.gif)](docs/gameplay.mp4)
+
+[One-minute highlight video](docs/gameplay.mp4): the final seconds of every won fight in a full run through all 12 stages
+(deterministic actions, Ryu from the Level 1 start). Download the model from the
+[model-p31 release](../../releases/tag/model-p31).
+
+- Deterministic round win-rate from start states: **78.1%** (all 12 opponents)
+- Full ladder runs: **5/48** cleared all 12 stages, mean 5.75 stages,
+  79.9% of rounds won
+
+| Opponent | Round win-rate | Rounds won |
+|---|---|---|
+| Dhalsim | 64% | 25/39 |
+| Ken | 68% | 23/34 |
+| Blanka | 69% | 27/39 |
+| Sagat | 71% | 17/24 |
+| E.Honda | 71% | 25/35 |
+| Ryu | 73% | 24/33 |
+| M.Bison | 76% | 22/29 |
+| Vega | 86% | 24/28 |
+| Chun-Li | 88% | 29/33 |
+| Balrog | 88% | 30/34 |
+| Zangief | 93% | 27/29 |
+| Guile | 100% | 27/27 |
+<!-- current-model:end -->
+
 ## Why the old setup didn't learn well
 
 | Problem in the tutorial code | Effect | Fix here |
@@ -66,7 +95,11 @@ uv run evaluate.py runs/ryu_v1/best_model.zip --states states/ --episodes 60    
 uv run evaluate.py runs/ryu_v1/best_model.zip --episode game --episodes 1 --video ladder.mp4   # full arcade run
 uv run evaluate.py runs/ryu_v1/best_model.zip --episode match --render            # live window (q to quit)
 uv run evaluate.py random --states states/ --episodes 60                          # random baseline
+uv run --with imageio-ffmpeg tools/make_video.py runs/campaign/best_p31.zip --out ladder.mp4   # 1-minute highlight video
 ```
+
+`tools/publish_model.py <phase>` records that video for a campaign phase's best model and puts it in `docs/` and the
+"Current model" section of this README. It then commits and pushes these files and creates the `model-p<phase>` release.
 
 ## Climbing the ladder (curriculum loop)
 
