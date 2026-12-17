@@ -217,12 +217,19 @@ def main():
             m = os.path.join(ROOT, "runs", f"{name}{v}", "final_model.zip")
             if os.path.exists(m):
                 results[v] = evaluate(m, args.cpus, episodes=384)  # ~17 rounds/opponent was too noisy
+        # The model the phase started from competes too, so a phase that made things worse
+        # does not become the starting point of the next one.
+        sources = {v: os.path.join(ROOT, "runs", f"{name}{v}", "final_model.zip") for v in results}
+        if resume and os.path.exists(resume):
+            results["prev"] = evaluate(resume, args.cpus, episodes=384)
+            sources["prev"] = resume
         def score(r):
             rates = [o["rate"] for o in r["per_opponent"].values()]
             return r["round_win_rate"] + 0.5 * min(rates)
         best_v = max(results, key=lambda v: score(results[v]))
         best = os.path.join(OUT, f"best_p{phase}.zip")
-        shutil.copy(os.path.join(ROOT, "runs", f"{name}{best_v}", "final_model.zip"), best)
+        if os.path.abspath(sources[best_v]) != os.path.abspath(best):
+            shutil.copy(sources[best_v], best)
         log(f"phase {phase}: best variant {best_v}")
 
         sampled = evaluate(best, args.cpus, deterministic=False)
