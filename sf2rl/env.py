@@ -300,6 +300,7 @@ class SF2Env(gym.Env):
         truncated = (not terminated) and self.steps >= self.max_episode_steps
         frame = np.maximum(frames[-1], frames[-2]) if len(frames) > 1 else frames[-1]
         self.last_rgb = frames[-1]
+        self.last_frames = frames  # every emulator frame of this step (for full-rate videos)
         return self._preprocess(frame), float(reward), terminated, truncated, self._info(round_result)
 
     def render(self):

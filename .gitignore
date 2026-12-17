@@ -197,3 +197,4 @@ runs/
 # Windows stable-retro wheel build
 build/
 dist/
+!docs/*.mp4
