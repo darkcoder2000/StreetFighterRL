@@ -60,12 +60,12 @@ def wait_for_phase(phase_name, stop_at):
         time.sleep(60)
 
 
-def evaluate(model, cpus, episode="round", episodes=192, deterministic=True, states="states/"):
+def evaluate(model, cpus, episode="round", episodes=192, deterministic=True, states="states/", seed=1000):
     fd, path = tempfile.mkstemp(suffix=".json")
     os.close(fd)
     cmd = [PY, "tools/eval_parallel.py", model, "--episode", episode, "--episodes", str(episodes),
            "--shards", str(min(episodes, len(parse_cpus(cpus)))), "--cpus", cpus, "--states", states,
-           "--json", path]
+           "--json", path, "--seed", str(seed)]
     if deterministic:
         cmd.append("--deterministic")
     out = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True).stdout
@@ -211,17 +211,19 @@ def main():
         log(f"waiting for phase {phase} to finish")
         wait_for_phase(name, stop_at)
 
-        # evaluate the population (deterministic, as that plays better)
+        # evaluate the population (deterministic, as that plays better). A new seed every phase:
+        # with a fixed one, a model that got a lucky score would keep it and could not be beaten.
+        eval_seed = 1000 + 100 * phase
         results = {}
         for v in "abcd":
             m = os.path.join(ROOT, "runs", f"{name}{v}", "final_model.zip")
             if os.path.exists(m):
-                results[v] = evaluate(m, args.cpus, episodes=384)  # ~17 rounds/opponent was too noisy
+                results[v] = evaluate(m, args.cpus, episodes=384, seed=eval_seed)  # ~17 rounds/opponent was too noisy
         # The model the phase started from competes too, so a phase that made things worse
         # does not become the starting point of the next one.
         sources = {v: os.path.join(ROOT, "runs", f"{name}{v}", "final_model.zip") for v in results}
         if resume and os.path.exists(resume):
-            results["prev"] = evaluate(resume, args.cpus, episodes=384)
+            results["prev"] = evaluate(resume, args.cpus, episodes=384, seed=eval_seed)
             sources["prev"] = resume
         def score(r):
             rates = [o["rate"] for o in r["per_opponent"].values()]
@@ -232,8 +234,9 @@ def main():
             shutil.copy(sources[best_v], best)
         log(f"phase {phase}: best variant {best_v}")
 
-        sampled = evaluate(best, args.cpus, deterministic=False)
-        ladder = evaluate(best, args.cpus, episode="game", episodes=48, states="states/stage01_guile.state")
+        sampled = evaluate(best, args.cpus, deterministic=False, seed=eval_seed)
+        ladder = evaluate(best, args.cpus, episode="game", episodes=48, states="states/stage01_guile.state",
+                          seed=eval_seed)
         added, have = harvest(best, args.cpus, phase)
 
         det = results[best_v]
