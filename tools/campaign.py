@@ -218,12 +218,12 @@ def main():
         for v in "abcd":
             m = os.path.join(ROOT, "runs", f"{name}{v}", "final_model.zip")
             if os.path.exists(m):
-                results[v] = evaluate(m, args.cpus, episodes=384, seed=eval_seed)  # ~17 rounds/opponent was too noisy
+                results[v] = evaluate(m, args.cpus, episodes=768, seed=eval_seed)  # 384 was still too noisy to rank variants
         # The model the phase started from competes too, so a phase that made things worse
         # does not become the starting point of the next one.
         sources = {v: os.path.join(ROOT, "runs", f"{name}{v}", "final_model.zip") for v in results}
         if resume and os.path.exists(resume):
-            results["prev"] = evaluate(resume, args.cpus, episodes=384, seed=eval_seed)
+            results["prev"] = evaluate(resume, args.cpus, episodes=768, seed=eval_seed)
             sources["prev"] = resume
         def score(r):
             rates = [o["rate"] for o in r["per_opponent"].values()]
