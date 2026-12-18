@@ -22,7 +22,7 @@ res=(); [ -n "$resume" ] && res=(--resume "$resume")
 # so from phase 14 b and d use a much smaller entropy bonus.
 variants=(
   "--seed 11 --batch-size 1024 --ent-coef 0.01   --gamma 0.95"
-  "--seed 12 --batch-size 2048 --ent-coef 0.002  --gamma 0.95 --lr 1e-4 --lr-end 4e-5 --damage-taken-weight 0.5 --split-critic"
+  "--seed 12 --n-steps 2048 --batch-size 4096 --n-epochs 3 --ent-coef 0.002  --gamma 0.95 --lr 5e-5 --lr-end 2e-5 --damage-taken-weight 0.5"
   "--seed 13 --batch-size 3072 --ent-coef 0.005  --gamma 0.95"
   "--seed 14 --batch-size 4096 --ent-coef 0.0005 --gamma 0.95 --lr 2.5e-4 --lr-end 1e-4 --clip 0.15 --clip-end 0.075 --damage-taken-weight 0.5"
 )
