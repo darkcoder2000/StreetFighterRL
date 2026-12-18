@@ -74,6 +74,35 @@ class WinRateCallback(BaseCallback):
         return True
 
 
+def split_critic(old, venv, args, run_dir):
+    """Same model, but the value function gets its own copy of the shared features extractor."""
+    import torch
+    kwargs = {**old.policy_kwargs, "share_features_extractor": False}
+    new = PPO(type(old.policy), venv, policy_kwargs=kwargs,
+              learning_rate=linear(args.lr, args.lr_end), clip_range=linear(args.clip, args.clip_end),
+              n_steps=args.n_steps, batch_size=args.batch_size, n_epochs=args.n_epochs,
+              gamma=args.gamma, gae_lambda=args.gae_lambda, ent_coef=args.ent_coef,
+              vf_coef=old.vf_coef, max_grad_norm=old.max_grad_norm,
+              tensorboard_log=os.path.join(run_dir, "tb"), device=old.device, seed=args.seed, verbose=0)
+    op, np_ = old.policy, new.policy
+    fe = op.features_extractor.state_dict()
+    np_.pi_features_extractor.load_state_dict(fe)
+    np_.vf_features_extractor.load_state_dict(fe)
+    for name in ("mlp_extractor", "action_net", "value_net"):
+        getattr(np_, name).load_state_dict(getattr(op, name).state_dict())
+    sample = venv.observation_space.sample()  # random observation: the outputs must match exactly
+    obs = {k: v[None] for k, v in sample.items()} if isinstance(sample, dict) else sample[None]
+    with torch.no_grad():
+        po = op.get_distribution(op.obs_to_tensor(obs)[0]).distribution.probs
+        pn = np_.get_distribution(np_.obs_to_tensor(obs)[0]).distribution.probs
+        vo, vn = op.predict_values(op.obs_to_tensor(obs)[0]), np_.predict_values(np_.obs_to_tensor(obs)[0])
+    assert torch.allclose(vo, vn, atol=1e-4), "split critic changed the value function"
+    assert torch.allclose(po, pn, atol=1e-5), "split critic changed the policy"
+    new.num_timesteps = old.num_timesteps
+    print("Split the critic off: the value function now has its own CNN")
+    return new
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--states", nargs="*", default=None,
@@ -112,6 +141,9 @@ def main():
                     help="reward weight of damage taken relative to damage dealt (<1 = more aggressive)")
     ap.add_argument("--distance-penalty", type=float, default=0.0,
                     help="per-step penalty for standing far from the opponent (see SF2Env)")
+    ap.add_argument("--split-critic", action="store_true",
+                    help="give the value function its own CNN (a copy of the shared one when resuming "
+                         "a model that shares it), so value learning no longer pulls on the policy features")
     ap.add_argument("--checkpoint-every", type=int, default=1_000_000)
     args = ap.parse_args()
 
@@ -160,12 +192,15 @@ def main():
                                          "n_epochs": args.n_epochs, "gamma": args.gamma,
                                          "gae_lambda": args.gae_lambda, "ent_coef": args.ent_coef})
         model.tensorboard_log = os.path.join(run_dir, "tb")
+        if args.split_critic and model.policy.share_features_extractor:
+            model = split_critic(model, venv, args, run_dir)
     else:
         model = PPO(
             "MultiInputPolicy" if args.vector_obs else "CnnPolicy", venv,
             # MultiInputPolicy defaults to 64-64 MLP heads; keep the CnnPolicy layout (linear heads)
-            policy_kwargs={"net_arch": [], "features_extractor_kwargs": {"cnn_output_dim": 512}}
-            if args.vector_obs else None,
+            policy_kwargs={"net_arch": [], "features_extractor_kwargs": {"cnn_output_dim": 512},
+                           "share_features_extractor": not args.split_critic}
+            if args.vector_obs else {"share_features_extractor": not args.split_critic},
             learning_rate=linear(args.lr, args.lr_end),
             clip_range=linear(args.clip, args.clip_end),
             n_steps=args.n_steps, batch_size=args.batch_size, n_epochs=args.n_epochs,
