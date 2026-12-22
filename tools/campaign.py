@@ -98,7 +98,7 @@ def opponent_of(state):
     return _classifier.opponent()
 
 
-def harvest(model, cpus, phase, per_opp_cap=6, tries=6):
+def harvest(model, cpus, phase, per_opp_cap=10, tries=6):
     """Play the ladder from every start state in parallel; add states for thinly covered opponents."""
     sdir = os.path.join(ROOT, "states")
     have = {}
