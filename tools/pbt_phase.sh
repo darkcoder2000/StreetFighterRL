@@ -22,11 +22,12 @@ res=(); [ -n "$resume" ] && res=(--resume "$resume")
 # so from phase 14 b and d use a much smaller entropy bonus.
 # Phases 44-53 flattened at ~80% deterministic: from phase 54 d tests a longer horizon
 # (gamma 0.98, about 3 s at frame-skip 4 instead of 1.3 s) at b's learning rate.
+# It jumped to 83.7% (b 78.3%), so from phase 55 b uses gamma 0.98 and d tries 0.99 (about 7 s).
 variants=(
   "--seed 11 --batch-size 1024 --ent-coef 0.01   --gamma 0.95"
-  "--seed 12 --n-steps 2048 --batch-size 4096 --n-epochs 3 --ent-coef 0.002  --gamma 0.95 --lr 5e-5 --lr-end 2e-5 --damage-taken-weight 0.5"
+  "--seed 12 --n-steps 2048 --batch-size 4096 --n-epochs 3 --ent-coef 0.002  --gamma 0.98 --lr 5e-5 --lr-end 2e-5 --damage-taken-weight 0.5"
   "--seed 13 --batch-size 3072 --ent-coef 0.005  --gamma 0.95"
-  "--seed 14 --n-steps 2048 --batch-size 4096 --n-epochs 4 --ent-coef 0.002  --gamma 0.98 --lr 5e-5 --lr-end 2e-5 --damage-taken-weight 0.5"
+  "--seed 14 --n-steps 2048 --batch-size 4096 --n-epochs 4 --ent-coef 0.002  --gamma 0.99 --lr 5e-5 --lr-end 2e-5 --damage-taken-weight 0.5"
 )
 names=(a b c d)
 IFS=';' read -r -a cpusets <<< "${PBT_CPUSETS:-0-2,8-10;3-5,11-13}"
