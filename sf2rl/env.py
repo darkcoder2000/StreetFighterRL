@@ -76,6 +76,7 @@ class SF2Env(gym.Env):
         use_specials: bool = True,
         release_attacks: bool = True,
         random_noops: int = 30,
+        round_noops: int = 0,            # random idle frames (0..n) after every round that does not end the episode
         win_bonus: float = 1.0,
         damage_taken_weight: float = 1.0,
         distance_penalty: float = 0.0,   # per step, times (|dx| - 80 px) / 256 when farther apart
@@ -95,6 +96,7 @@ class SF2Env(gym.Env):
         self.grayscale = grayscale
         self.release_attacks = release_attacks
         self.random_noops = random_noops
+        self.round_noops = round_noops
         self.win_bonus = win_bonus
         self.damage_taken_weight = damage_taken_weight
         self.distance_penalty = distance_penalty
@@ -290,6 +292,14 @@ class SF2Env(gym.Env):
                 terminated = True  # in game mode a lost match = game over
             if terminated:
                 break
+            if round_result is not None and self.round_noops:
+                # Shift the frame phase and the game's RNG between rounds (inputs are ignored
+                # during the KO and round intro), so a deterministic policy does not replay
+                # the same few ladder runs: without this a run depends only on the reset noops.
+                for _ in range(self.rng.randint(0, self.round_noops)):
+                    frame, _, game_over, _, ram = self.raw.step(np.zeros(12, np.int8))
+                    frames.append(frame)
+                self.prev = ram
 
         if self.distance_penalty and not terminated:
             far = abs(self.positions()[2] - self.positions()[0]) - CLOSE_RANGE

@@ -38,6 +38,8 @@ def main():
     ap.add_argument("--frame-stack", type=int, default=4)
     ap.add_argument("--no-specials", action="store_true")
     ap.add_argument("--seed", type=int, default=123)
+    ap.add_argument("--round-noops", type=int, default=0,
+                    help="random idle frames (0..n) after each round, so ladder runs differ beyond the reset")
     args = ap.parse_args()
 
     # The schedules are cloudpickled lambdas (Python bytecode). They are not needed for
@@ -49,7 +51,7 @@ def main():
     obs_opts = obs_options_for(model) if model is not None else {"grayscale": True}
 
     states = find_states(args.states)
-    env = SF2Env(states=states, episode=args.episode, use_specials=not args.no_specials, seed=args.seed,
+    env = SF2Env(states=states, episode=args.episode, use_specials=not args.no_specials, seed=args.seed, round_noops=args.round_noops,
                  **obs_opts)
     raw_env = env
     venv = VecFrameStack(DummyVecEnv([lambda: env]), args.frame_stack, channels_order="last")

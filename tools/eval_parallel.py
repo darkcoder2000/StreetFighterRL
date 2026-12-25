@@ -33,6 +33,7 @@ def main():
     ap.add_argument("--states", default="states/")
     ap.add_argument("--seed", type=int, default=1000)
     ap.add_argument("--json", default=None)
+    ap.add_argument("--round-noops", type=int, default=0, help="passed to evaluate.py")
     args = ap.parse_args()
 
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -44,7 +45,7 @@ def main():
     for i, n in enumerate(per):
         cmd = ["taskset", "-c", str(cpus[i % len(cpus)]), sys.executable, "evaluate.py", args.model,
                "--states", args.states, "--episode", args.episode, "--episodes", str(n),
-               "--seed", str(args.seed + i)]
+               "--seed", str(args.seed + i), "--round-noops", str(args.round_noops)]
         if args.deterministic:
             cmd.append("--deterministic")
         procs.append(subprocess.Popen(cmd, cwd=root, env=env, stdout=subprocess.PIPE,

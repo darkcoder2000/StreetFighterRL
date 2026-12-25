@@ -60,12 +60,13 @@ def wait_for_phase(phase_name, stop_at):
         time.sleep(60)
 
 
-def evaluate(model, cpus, episode="round", episodes=192, deterministic=True, states="states/", seed=1000):
+def evaluate(model, cpus, episode="round", episodes=192, deterministic=True, states="states/", seed=1000,
+             round_noops=0):
     fd, path = tempfile.mkstemp(suffix=".json")
     os.close(fd)
     cmd = [PY, "tools/eval_parallel.py", model, "--episode", episode, "--episodes", str(episodes),
            "--shards", str(min(episodes, len(parse_cpus(cpus)))), "--cpus", cpus, "--states", states,
-           "--json", path, "--seed", str(seed)]
+           "--json", path, "--seed", str(seed), "--round-noops", str(round_noops)]
     if deterministic:
         cmd.append("--deterministic")
     out = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True).stdout
@@ -235,8 +236,10 @@ def main():
         log(f"phase {phase}: best variant {best_v}")
 
         sampled = evaluate(best, args.cpus, deterministic=False, seed=eval_seed)
+        # A deterministic ladder run depends only on its random frames, so without idle frames
+        # between rounds there are just 31 distinct runs (reset noops 0-30) to sample from.
         ladder = evaluate(best, args.cpus, episode="game", episodes=48, states="states/stage01_guile.state",
-                          seed=eval_seed)
+                          seed=eval_seed, round_noops=30)
         added, have = harvest(best, args.cpus, phase)
 
         det = results[best_v]
