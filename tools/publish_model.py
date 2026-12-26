@@ -34,12 +34,16 @@ def main():
     ap.add_argument("--cpu", default=None, help="pin the video recording to this core")
     ap.add_argument("--tries", type=int, default=30, help="ladder runs to find a full clear for the video")
     ap.add_argument("--no-push", action="store_true", help="commit only; no push, no release")
+    ap.add_argument("--ladder-json", default=None,
+                    help="ladder result (eval_parallel.py --json) to report instead of the phase report's")
     args = ap.parse_args()
 
     n = args.phase
     rep = json.load(open(os.path.join(ROOT, "runs", "campaign", f"phase{n}.json")))
     model = os.path.join(ROOT, "runs", "campaign", f"best_p{n}.zip")
     det, lad = rep["deterministic"], rep["ladder"]
+    if args.ladder_json:
+        lad = json.load(open(args.ladder_json))
     per = sorted(det["per_opponent"].items(), key=lambda kv: kv[1]["rate"])
     clears = lad.get("full_clears", 0)
     runs = len(lad.get("stages", [])) or 48
