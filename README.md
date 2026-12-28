@@ -3,32 +3,32 @@
 A PPO agent (Stable-Baselines3) that learns to play **Street Fighter II' Special Champion Edition (Sega Genesis)** as Ryu, using [stable-retro](https://github.com/Farama-Foundation/stable-retro).
 
 <!-- current-model:begin -->
-## Current model: phase 58
+## Current model: phase 61
 
 [![The agent playing the arcade ladder](docs/gameplay.gif)](docs/gameplay.mp4)
 
 [One-minute highlight video](docs/gameplay.mp4): the final seconds of every won fight in a full run through all 12 stages
 (deterministic actions, Ryu from the Level 1 start). Download the model from the
-[model-p58 release](../../releases/tag/model-p58).
+[model-p61 release](../../releases/tag/model-p61).
 
-- Deterministic round win-rate from start states: **84.1%** (all 12 opponents)
-- Full ladder runs: **21/48** cleared all 12 stages, mean 8.00 stages,
-  85.1% of rounds won
+- Deterministic round win-rate from start states: **84.8%** (all 12 opponents)
+- Full ladder runs: **22/48** cleared all 12 stages, mean 9.08 stages,
+  86.4% of rounds won
 
 | Opponent | Round win-rate | Rounds won |
 |---|---|---|
-| Sagat | 59% | 38/64 |
-| M.Bison | 68% | 42/62 |
-| E.Honda | 75% | 52/69 |
-| Blanka | 79% | 52/66 |
-| Ken | 83% | 50/60 |
-| Vega | 88% | 58/66 |
-| Dhalsim | 89% | 64/72 |
-| Chun-Li | 90% | 44/49 |
-| Ryu | 91% | 63/69 |
-| Balrog | 92% | 58/63 |
-| Zangief | 97% | 59/61 |
-| Guile | 99% | 66/67 |
+| Sagat | 74% | 46/62 |
+| Blanka | 78% | 38/49 |
+| Vega | 78% | 47/60 |
+| M.Bison | 82% | 58/71 |
+| Ken | 82% | 65/79 |
+| Chun-Li | 83% | 52/63 |
+| Dhalsim | 83% | 54/65 |
+| E.Honda | 84% | 51/61 |
+| Ryu | 89% | 54/61 |
+| Zangief | 90% | 64/71 |
+| Balrog | 94% | 65/69 |
+| Guile | 100% | 57/57 |
 <!-- current-model:end -->
 
 ## Why the old setup didn't learn well
