@@ -25,11 +25,13 @@ res=(); [ -n "$resume" ] && res=(--resume "$resume")
 # It jumped to 83.7% (b 78.3%), so from phase 55 b uses gamma 0.98 and d tries 0.99 (about 7 s).
 # d (0.99) won phases 56 and 57 (best ladder so far, 20/48 clears), so from phase 58 b uses 0.99
 # and d tries 0.995.
+# Phases 54-63 plateaued at about 84% det. with ladder clears 13-22/48, so from phase 64 runs are
+# 16M steps and d doubles its learning rate (1e-4 -> 3e-5) to test whether the plateau is lr-limited.
 variants=(
   "--seed 11 --batch-size 1024 --ent-coef 0.01   --gamma 0.95"
   "--seed 12 --n-steps 2048 --batch-size 4096 --n-epochs 3 --ent-coef 0.002  --gamma 0.99 --lr 5e-5 --lr-end 2e-5 --damage-taken-weight 0.5"
   "--seed 13 --batch-size 3072 --ent-coef 0.005  --gamma 0.95"
-  "--seed 14 --n-steps 2048 --batch-size 4096 --n-epochs 4 --ent-coef 0.002  --gamma 0.995 --lr 5e-5 --lr-end 2e-5 --damage-taken-weight 0.5"
+  "--seed 14 --n-steps 2048 --batch-size 4096 --n-epochs 4 --ent-coef 0.002  --gamma 0.995 --lr 1e-4 --lr-end 3e-5 --damage-taken-weight 0.5"
 )
 names=(a b c d)
 IFS=';' read -r -a cpusets <<< "${PBT_CPUSETS:-0-2,8-10;3-5,11-13}"
