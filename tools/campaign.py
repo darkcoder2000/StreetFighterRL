@@ -183,14 +183,25 @@ def main():
             # once most opponents have start states, train on whole matches
             episode = "match" if len(opps) >= 10 else "round"
             extra = schedule(phase) + ["--episode", episode]
-            # weight opponents by the previous best model's loss rate ((1 - rate)^1.5, floor 0.1)
+            # weight opponents by the recent best models' loss rate ((1 - rate)^2, floor 0.03)
             prev = os.path.join(OUT, f"phase{phase - 1}.json")
             if os.path.exists(prev):
                 with open(prev) as f:
                     prev_rep = json.load(f)
-                per_opp = prev_rep["deterministic"]["per_opponent"]
+                # Pool the last 3 phase reports: one eval has only ~60 rounds per opponent
+                # (about +-6%), so a single report makes the weights jump from phase to phase.
+                wins, rounds = {}, {}
+                for k in range(1, 4):
+                    path = os.path.join(OUT, f"phase{phase - k}.json")
+                    if not os.path.exists(path):
+                        continue
+                    with open(path) as f:
+                        for o, d in json.load(f)["deterministic"]["per_opponent"].items():
+                            wins[o] = wins.get(o, 0) + d["wins"]
+                            rounds[o] = rounds.get(o, 0) + d["rounds"]
                 # superlinear in the loss rate, so the weak opponents dominate the sampling
-                start_w = {o: max(0.1, (1 - d["rate"]) ** 1.5) for o, d in per_opp.items()}
+                # (until phase 66: exponent 1.5 with floor 0.1, which capped the spread at about 2x)
+                start_w = {o: max(0.03, (1 - wins[o] / rounds[o]) ** 2) for o in rounds}
                 # Blend in each opponent's share of the rounds lost on the ladder: an early
                 # opponent (Ken at stage 2) ends most runs even at a middling start-state rate.
                 ladder_opp = prev_rep.get("ladder", {}).get("per_opponent", {})
