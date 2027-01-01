@@ -29,11 +29,14 @@ res=(); [ -n "$resume" ] && res=(--resume "$resume")
 # 16M steps and d doubles its learning rate (1e-4 -> 3e-5) to test whether the plateau is lr-limited.
 # d at lr 1e-4 lost phase 64 (83% vs b 85%), so from phase 65 d goes the other way: lr 3e-5 and
 # batch 8192 for lower-noise updates.
+# Batch 8192 (16.5 GB) left too little of the 24 GB for the second run: one of the two died with
+# CUDA out of memory in every phase from 65 to 69. Batch 6144 still peaked at 24.0 GB, so from the
+# restarted phase 69 d is back at 4096 and keeps lr 3e-5.
 variants=(
   "--seed 11 --batch-size 1024 --ent-coef 0.01   --gamma 0.95"
   "--seed 12 --n-steps 2048 --batch-size 4096 --n-epochs 3 --ent-coef 0.002  --gamma 0.99 --lr 5e-5 --lr-end 2e-5 --damage-taken-weight 0.5"
   "--seed 13 --batch-size 3072 --ent-coef 0.005  --gamma 0.95"
-  "--seed 14 --n-steps 2048 --batch-size 8192 --n-epochs 4 --ent-coef 0.002  --gamma 0.995 --lr 3e-5 --lr-end 1.5e-5 --damage-taken-weight 0.5"
+  "--seed 14 --n-steps 2048 --batch-size 4096 --n-epochs 4 --ent-coef 0.002  --gamma 0.995 --lr 3e-5 --lr-end 1.5e-5 --damage-taken-weight 0.5"
 )
 names=(a b c d)
 IFS=';' read -r -a cpusets <<< "${PBT_CPUSETS:-0-2,8-10;3-5,11-13}"
@@ -42,7 +45,7 @@ ngpu=${PBT_GPUS:-$(nvidia-smi -L | wc -l)}
 for k in "${!cpusets[@]}"; do
   v=${pick[$k]}; g=$((k % ngpu))
   name="${phase}${names[$v]}"
-  UV_NO_SYNC=1 CUDA_VISIBLE_DEVICES=$g PYTHONUNBUFFERED=1 nohup taskset -c "${cpusets[$k]}" uv run train.py \
+  UV_NO_SYNC=1 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True CUDA_VISIBLE_DEVICES=$g PYTHONUNBUFFERED=1 nohup taskset -c "${cpusets[$k]}" uv run train.py \
     --states states/ --color --device cuda --n-envs "$nenv" --n-steps 1024 \
     --total-steps "$steps" --run-name "$name" "${res[@]}" "$@" ${variants[$v]} \
     > "runs/${name}.log" 2>&1 &

@@ -42,8 +42,17 @@ def trainer_pids(phase_name):
     return [int(p) for p in out.split()]
 
 
+def crashed_variants(phase_name):
+    return [v for v in "abcd"
+            if os.path.exists(os.path.join(ROOT, "runs", f"{phase_name}{v}", "crashed_model.zip"))]
+
+
 def wait_for_phase(phase_name, stop_at):
+    reported = set()
     while True:
+        for v in set(crashed_variants(phase_name)) - reported:
+            log(f"ERROR: {phase_name}{v} crashed, see runs/{phase_name}{v}.log; it is left out of the evaluation")
+            reported.add(v)
         pids = [p for p in trainer_pids(phase_name)
                 if "python" in open(f"/proc/{p}/cmdline", "rb").read().split(b"\0")[0].decode(errors="ignore")]
         if not pids:
@@ -231,6 +240,8 @@ def main():
             m = os.path.join(ROOT, "runs", f"{name}{v}", "final_model.zip")
             if os.path.exists(m):
                 results[v] = evaluate(m, args.cpus, episodes=768, seed=eval_seed)  # 384 was still too noisy to rank variants
+        if not results:
+            raise SystemExit(f"ERROR: no variant of phase {phase} finished training")
         # The model the phase started from competes too, so a phase that made things worse
         # does not become the starting point of the next one.
         sources = {v: os.path.join(ROOT, "runs", f"{name}{v}", "final_model.zip") for v in results}

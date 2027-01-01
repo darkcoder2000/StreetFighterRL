@@ -215,13 +215,18 @@ def main():
         CheckpointCallback(max(args.checkpoint_every // args.n_envs, 1), os.path.join(run_dir, "checkpoints"),
                            name_prefix="ppo_sf2"),
     ])
+    out = "final_model"  # also what an interrupted run (SIGTERM, Ctrl-C) saves
     try:
         model.learn(total_timesteps=args.total_steps, callback=callbacks,
                     reset_num_timesteps=True, progress_bar=False)
+    except Exception:
+        # Not final_model: the campaign would evaluate a run that died early as a finished one.
+        out = "crashed_model"
+        raise
     finally:
-        model.save(os.path.join(run_dir, "final_model"))
+        model.save(os.path.join(run_dir, out))
         venv.close()
-        print("Saved", os.path.join(run_dir, "final_model.zip"))
+        print("Saved", os.path.join(run_dir, f"{out}.zip"))
 
 
 if __name__ == "__main__":
